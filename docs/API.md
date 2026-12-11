@@ -592,15 +592,15 @@ section, with these differences:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines, jump table and direction tables | 1445 bytes |
-| `DATA` | slot arrays and scratch | 96 bytes |
-| `SPRHTAB` | eight 72-byte undo areas | 576 bytes |
+| `CODE` | routines, jump table and direction tables | 3305 bytes |
+| `DATA` | slot arrays and scratch | 367 bytes |
+| `SPRHTAB` | eight 72-byte undo areas and eight 72-byte image caches | 1152 bytes |
 
-Total HIRES footprint: 2117 bytes plus 8 bytes of zero page at `$E8`–`$EF`
-(`sprh_dst`, `sprh_src`, `sprh_undo`, `sprh_p`).  `SPRHTAB` must be page
-aligned; the undo pointer is `sprh_undo_tab + slot*72`.  In the supplied
-build the jump table starts at `$07AD`, code runs to `$0D51`, and the undo
-table follows at `$0E00`–`$103F`.
+Total HIRES footprint: 4824 bytes plus 8 bytes of zero page at `$E8`–`$EF`
+(`sprh_dst`, `sprh_src`, `sprh_undo`, `sprh_p`).  `SPRHTAB` must
+be page aligned; the undo and image pointers are `sprh_undo_tab + slot*72`
+and `sprh_img_tab + slot*72`.  In the supplied build the jump table starts
+at `$07AD`, code runs to `$1495`, and the tables follow at `$1700`–`$1B7F`.
 
 ## Memory and linker requirements
 
@@ -625,16 +625,16 @@ The library emits:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines and jump table | 1159 bytes |
+| `CODE` | routines and jump table | 1167 bytes |
 | `RODATA` | 28 row-address low bytes, 28 high bytes | 56 bytes |
 | `DATA` | slot arrays and scratch | 83 bytes |
 | `SPRTAB` | eight 32-byte undo areas | 256 bytes |
 
-Total text footprint: 1554 bytes.
+Total text footprint: 1562 bytes.
 
 `SPRTAB` **must be page aligned**, because the undo pointer is formed by
 putting the slot number in the low byte and the page in the high byte.
-The HIRES module's `SPRHTAB` (576 bytes) must be page aligned too; it
+The HIRES module's `SPRHTAB` (1152 bytes) must be page aligned too; it
 uses `slot*72` addressing.  Its zero page is separate (`$E8`–`$EF`), so
 both modules may be linked, though only one can be displayed at a time.
 The supplied `src/oric.cfg` does this with:

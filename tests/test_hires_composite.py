@@ -186,6 +186,77 @@ def nonuniform_bitmap(sym):
         BITMAP = saved
 
 
+def sparse_first_row(sym):
+    """A sparse first bitmap row must not mask the dense rows below it."""
+    global BITMAP
+    saved = BITMAP
+    BITMAP = [0x00, 0x00, 0x3F, 0x3F]
+    try:
+        h = Harness(sym)
+        h.init(0x00)
+        h.new(10, 20)
+        h.draw()
+
+        # Cross into new bytes: the check must mask the old row 1 ink, not
+        # the empty row 0, or the sprite blocks itself.
+        flags = h.move(6, 0)
+        check("sparse flag", flags & 1, 0)
+        for r in range(H):
+            row, lo, hi = expected_row_at(10, 16, r, 0x00)
+            check("sparse x=16 row=%d" % r,
+                  h.screen(20 + r, hi - lo, lo), row)
+
+        # A vertical move must mask the old rows too.
+        flags = h.move(0, 1)
+        check("sparse dy flag", flags & 2, 0)
+        for r in range(H):
+            row, lo, hi = expected_row_at(16, 16, r, 0x00)
+            check("sparse y=%d row=%d" % (21 + r, r),
+                  h.screen(21 + r, hi - lo, lo), row)
+    finally:
+        BITMAP = saved
+
+
+def wide_cross(sym):
+    """A 6-byte sprite at a nonzero phase must keep its rows separate."""
+    global W, H, BITMAP
+    saved = W, H, BITMAP
+    W, H, BITMAP = 6, 2, [0x3F] * 12
+    try:
+        h = Harness(sym)
+        h.init(0x00)
+        h.new(10, 20)
+        h.draw()
+        h.move(6, 0)
+        for r in range(H):
+            row, lo, hi = expected_row_at(10, 16, r, 0x00)
+            check("wide x=16 row=%d" % r,
+                  h.screen(20 + r, hi - lo, lo), row)
+    finally:
+        W, H, BITMAP = saved
+
+
+def all_slots(sym):
+    """Every slot must use its own 72-byte undo and image area."""
+    h = Harness(sym)
+    h.init(0x00)
+    for i in range(8):
+        h.new(10, 10 + i * 20)
+    h.draw()
+    for slot in range(8):
+        y = 10 + slot * 20
+        h.m.memory[sym["sprh_dx"]] = 1
+        h.m.memory[sym["sprh_dy"]] = 0
+        h.m.x = slot
+        h.call("sprh_move_solid")
+        row, lo, hi, width = expected_row(10, 11, y)
+        check("slot %d screen" % slot, h.screen(y, hi - lo, lo), row)
+        base = sym["undo"] + slot * 72
+        for r in range(H):
+            got = [h.m.memory[base + r * width + i] for i in range(width)]
+            check("slot %d undo row %d" % (slot, r), got, [0x00] * width)
+
+
 def redraw_matches_composite(sym):
     """The erase-everything frame must land on the same screen bytes, and
     the composite path must leave the real background in the undo buffer."""
@@ -326,6 +397,15 @@ def main():
 
     # A bitmap whose rows differ must not repeat its first row.
     nonuniform_bitmap(sym)
+
+    # A sparse first row must not hide the dense rows below it.
+    sparse_first_row(sym)
+
+    # A 6-byte sprite at a nonzero phase must not overlap its row cache.
+    wide_cross(sym)
+
+    # Slots 4-7 must not wrap their 72-byte table offset.
+    all_slots(sym)
 
     # The erase-everything frame must agree with the composite move.
     redraw_matches_composite(sym)

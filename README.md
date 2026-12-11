@@ -10,11 +10,12 @@ Telestrat/Stratos**, with two independent backends:
   movement and collision API.
 
 Both are written in 6502 assembly for ca65 and use no ROM routines.  The
-text library occupies **1554 bytes** (1159 bytes of code, 56 bytes of row
+text library occupies **1562 bytes** (1167 bytes of code, 56 bytes of row
 tables, 83 bytes of state and a 256-byte page-aligned undo buffer) plus
-8 bytes of zero page.  The optional HIRES module occupies **2117 bytes**
-(1445 bytes of code and direction tables, 96 bytes of state and a 576-byte
-page-aligned undo buffer) and 8 further zero-page bytes.
+8 bytes of zero page.  The optional HIRES module occupies **4824 bytes**
+(3305 bytes of code and direction tables, 367 bytes of state and a
+1152-byte page-aligned undo and image buffer) and 8 further zero-page
+bytes.
 
 ```
   screen $BB80, 40 x 28 characters, 6 x 8 pixels per character
@@ -316,15 +317,15 @@ bytes the sprite already covers skips the check altogether.  The HIRES C
 demo uses it.  The `sprh_begin`/`sprh_end` pair is still available when a
 whole frame should be erased and redrawn together.
 
-On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,800 cycles
-(~21 ms) and erasing them about 6,500 cycles; the six-phase pixel shift is
-unrolled.  A composite move of one sprite costs about 16,300 cycles when
-it stays in the bytes the sprite already covers and about 39,900 when it
-crosses into new ones.  The check shifts the old image row by row, so a
-sprite with a sparse first row does not block itself, and the draw reuses
-the rows the check shifted.  A crossing move is therefore more expensive
-than erasing and redrawing the whole frame (about 33,300), but it never
-leaves the sprite blank.
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 22,500 cycles
+(~23 ms) and erasing them about 6,600 cycles; the six-phase pixel shift is
+unrolled.  A composite move of one sprite costs about 17,400 cycles when
+it stays in the bytes the sprite already covers and about 33,200 when it
+crosses into new ones.  The draw keeps each sprite's shifted image in a
+per-slot cache, so the check masks the old image row by row without
+re-shifting it, and a sprite with a sparse first row does not block
+itself.  A crossing move is therefore cheaper than erasing and redrawing
+the whole frame (about 35,200), and it never leaves the sprite blank.
 
 ### Calling from BASIC
 
@@ -400,6 +401,10 @@ HIRES C demo (`bin/sprcdemoh.tap`):
 
 ![HIRES C demo](shots/sprcdemoh.png)
 
+HIRES crossing example (`bin/sprcross.tap`):
+
+![HIRES crossing example](shots/sprcross.png)
+
 BASIC binding (`bin/sprbasic.tap` driven from BASIC):
 
 ![BASIC binding](shots/sprbasic.png)
@@ -416,7 +421,7 @@ CALL 38915 : CALL 38924 : CALL 38927
 
 ### Capturing the screenshots
 
-All three are captures of the Oricutron window, cropped to the display
+All four are captures of the Oricutron window, cropped to the display
 area and scaled 2x with nearest-neighbour.  Mount the tape and let it
 autorun:
 
@@ -429,7 +434,8 @@ The window is 640x752 at (640,118) on a 1920x1080 screen and the display
 area is (80,46)-(560,494) inside it.  The HIRES picture is the 480x400
 crop at (720,164), scaled to 960x800; the text screen is the 480x448 crop
 at the same origin, scaled to 960x896.  `screencapture -x` grabs the
-frame.
+frame.  The crossing shot uses the same HIRES crop; wait until the two
+arrows are near the middle so both are visible.
 
 For the BASIC shot, mount `bin/sprbasic.tap` instead and type the lines
 above.  Oricutron ignores synthetic key taps because the Oric scans the
@@ -440,23 +446,23 @@ and hold Return for a few frames.
 
 | Item | Size |
 | --- | --- |
-| Text code (including jump table) | 1159 bytes |
+| Text code (including jump table) | 1167 bytes |
 | Text row address tables | 56 bytes |
 | Text slot state | 83 bytes |
 | Text undo buffer (`SPRTAB`, page aligned) | 256 bytes |
-| **Text total** | **1554 bytes** |
+| **Text total** | **1562 bytes** |
 | BASIC bridge (jump table, parameter block, wrappers) | 247 bytes |
 | **BASIC module at `$9800` (text library + bridge, padded to 2K)** | **2048 bytes** |
 | Text zero page (`$F0`–`$F7`) | 8 bytes |
-| HIRES code and direction tables (including jump table) | 1445 bytes |
-| HIRES slot state | 96 bytes |
-| HIRES undo buffer (`SPRHTAB`, page aligned) | 576 bytes |
-| **HIRES total** | **2117 bytes** |
+| HIRES code and direction tables (including jump table) | 3305 bytes |
+| HIRES slot state | 367 bytes |
+| HIRES undo and image buffers (`SPRHTAB`, page aligned) | 1152 bytes |
+| **HIRES total** | **4824 bytes** |
 | HIRES zero page (`$E8`–`$EF`) | 8 bytes |
 
-The text demo binary is 2560 bytes, the HIRES demo is 2880 bytes, the
-mode-switch demo is 5440 bytes, the import demo is 4160 bytes and the game
-is 5184 bytes.  The import tapes are 5110 bytes, the chain tapes 5249 bytes
+The text demo binary is 2816 bytes, the HIRES demo is 5760 bytes, the
+mode-switch demo is 8064 bytes, the import demo is 6784 bytes and the game
+is 7808 bytes.  The import tapes are 7734 bytes, the chain tapes 5249 bytes
 and the game tapes 6272 bytes.  The mode-switch, import and game binaries
 are larger because they link both backends; the mode-switch demo also
 keeps a 768-byte copy of the text charset.
@@ -478,8 +484,9 @@ Verified with **Oricutron** on:
 
 `make test` runs the committed py65 regression test for the composite
 HIRES move: patterned backgrounds, every shift phase, the screen bounds,
-background and sprite blocking, a bitmap whose rows differ, and parity
-with the erase-and-redraw frame.  `make bench` prints the cycle counts the
+background and sprite blocking, a bitmap whose rows differ, a sparse first
+row, a 6-byte sprite at a nonzero phase, all eight slots, and parity with
+the erase-and-redraw frame.  `make bench` prints the cycle counts the
 performance figures above come from.
 
 The import routines and demo were verified in py65 against the linked
