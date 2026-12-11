@@ -31,8 +31,9 @@ page-aligned undo buffer) and 8 further zero-page bytes.
 - Optional HIRES backend: up to **8 pixel sprites**, each 1–6 bytes wide
   (6–36 pixels) and 1–8 pixel rows high, with one-pixel horizontal
   positioning, per-sprite ink and bitmap background collision.
-- Solid HIRES movement: `sprh_move_solid` erases, moves and redraws one
-  sprite per call, and the six pixel-shift phases are unrolled.
+- Solid HIRES movement: `sprh_move_solid` draws the new image over the
+  old one and restores only the uncovered old bytes, so the sprite is
+  never blank; the six pixel-shift phases are unrolled.
 - Sprite graphics are ordinary Oric character codes, so a sprite can be
   built from the ROM font or from custom 6x8 glyphs uploaded with
   `spr_glyph`.
@@ -303,11 +304,16 @@ ship_def:
 blank pixel bytes.  To return to text later, write `SPRH_TEXTMODE` (`$1A`)
 to `$BFDF`.
 
-For solid animation, `sprh_move_solid` erases the old image, moves and
-redraws in one call, so a sprite is absent only for its own erase/draw
-instead of for the whole frame.  The HIRES C demo uses it.  The
+For solid animation, `sprh_move_solid` draws the new image over the old
+one and restores only the old bytes the new image does not cover, so the
+sprite is never blank.  It is bounds-only: unlike `sprh_move`, it does not
+test the background for blocking.  The HIRES C demo uses it.  The
 `sprh_begin`/`sprh_end` pair is still available when a whole frame should
 be erased and redrawn together.
+
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,400 cycles
+(~20 ms) and erasing them about 6,900 cycles; the six-phase pixel shift is
+unrolled.
 
 ### Calling from BASIC
 
@@ -383,6 +389,16 @@ HIRES C demo (`bin/sprcdemoh.tap`):
 BASIC binding (`bin/sprbasic.tap` driven from BASIC):
 
 ![BASIC binding](shots/sprbasic.png)
+
+The BASIC shot was captured by loading `bin/sprbasic.tap` and driving the
+module from BASIC:
+
+```basic
+HIMEM 37632 : CLOAD"" : CALL 38912
+POKE 38978,10 : POKE 38979,12 : POKE 38980,2 : POKE 38981,2 : POKE 38982,3
+POKE 38983,96 : POKE 38984,97 : POKE 38985,98 : POKE 38986,99
+CALL 38915 : CALL 38924 : CALL 38927
+```
 
 ## Memory use
 
@@ -502,9 +518,8 @@ sprite-editor/   BASIC pixel designer and binary format (separate project)
   the pixel horizontally and vertically, but its ink/background attribute
   margins still occupy whole six-pixel cells.
 - Each sprite is one colour per frame; the paper colour is not changed.
-- `sprh_move_solid` still blanks the moved sprite for its own erase/draw
-  (about 10 ms at 1 MHz); a composite draw would be needed to remove that
-  entirely.
+- `sprh_move_solid` is bounds-only: it does not test the background for
+  blocking, unlike `sprh_move`.
 - HIRES attribute cells at `x-1` and `x+w` always occupy six visible
   pixels, so a sprite beside a wall blanks the wall cell in its margin.
   Its `sprh_bgink` must match the surrounding ink.

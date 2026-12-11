@@ -841,9 +841,10 @@ sprite definitions and designer blocks passed to `spr_new`/`spr_load` are
 still referenced and must stay resident.
 
 `sprh_move_solid` is the HIRES-only alternative to the begin/move/end
-cycle: it erases the old image, moves and redraws in one call, so a sprite
-is absent only for its own erase/draw instead of for the whole frame.  The
-HIRES demo uses it.
+cycle: it draws the new image over the old one and restores only the old
+bytes the new image does not cover, so the sprite is never blank.  It is
+bounds-only: it does not test the background for blocking.  The HIRES demo
+uses it.
 
 ```c
 #include "sprlib.h"

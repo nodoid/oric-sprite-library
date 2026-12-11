@@ -307,26 +307,512 @@ sprh_jumps:
 ; sprh_move_solid
 ;   in:  X = slot, sprh_dx/sprh_dy = signed deltas
 ;   out: A = collision flags
-; Erases the old image, moves and redraws in one call.  A sprite is then
-; absent only for its own erase/draw instead of for the whole frame.
+; Composite move: draws the new image over the old one, then restores only
+; the old bytes the new image does not cover, so the sprite is never blank.
+; Bounds-only: it does not test the background for blocking.
 ; ---------------------------------------------------------------------------
 .proc sprh_move_solid
         stx     sprh_slot
+        lda     sprh_x,x
+        sta     sprh_oldx
+        lda     sprh_y,x
+        sta     sprh_oldy
         lda     sprh_flags,x
-        and     #SPRH_VIS
-        beq     @move
-        jsr     sprh_erase_one
-@move:
-        ldx     sprh_slot
-        jsr     sprh_move
+        sta     sprh_oldvis
+        lda     #0
         sta     sprh_flags_tmp
-        ldx     sprh_slot
-        lda     sprh_flags,x
-        and     #SPRH_LIVE
-        beq     @done
-        jsr     sprh_draw_one
-@done:
+
+        ; New x, clamped to 6..234-6*w.
+        lda     sprh_x,x
+        clc
+        adc     sprh_dx
+        sta     sprh_newx
+        cmp     #SPRH_XMIN
+        bcs     @xmin
+        lda     #SPRH_XMIN
+        sta     sprh_newx
         lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKX
+        sta     sprh_flags_tmp
+@xmin:
+        lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
+        clc
+        adc     sprh_tmp
+        sta     sprh_tmp
+        lda     #SPRH_XRIGHT
+        sec
+        sbc     sprh_tmp
+        sta     sprh_tmp
+        lda     sprh_newx
+        cmp     sprh_tmp
+        bcc     @xmax
+        beq     @xmax
+        lda     sprh_tmp
+        sta     sprh_newx
+        lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKX
+        sta     sprh_flags_tmp
+@xmax:
+        ; New y, clamped to 0..200-h.
+        lda     sprh_y,x
+        clc
+        adc     sprh_dy
+        sta     sprh_newy
+        bcs     @ypos
+        lda     sprh_newy
+        bmi     @yneg
+@ypos:
+        lda     #SPRH_ROWS
+        sec
+        sbc     sprh_h,x
+        sta     sprh_tmp
+        lda     sprh_newy
+        cmp     sprh_tmp
+        bcc     @ymax
+        beq     @ymax
+        lda     sprh_tmp
+        sta     sprh_newy
+        lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKY
+        sta     sprh_flags_tmp
+        jmp     @ymax
+@yneg:
+        lda     #0
+        sta     sprh_newy
+        lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKY
+        sta     sprh_flags_tmp
+@ymax:
+        lda     sprh_newx
+        cmp     sprh_oldx
+        bne     @moved
+        lda     sprh_newy
+        cmp     sprh_oldy
+        bne     @moved
+        lda     sprh_flags_tmp
+        rts
+@moved:
+        lda     sprh_oldvis
+        and     #SPRH_VIS
+        bne     @visible
+        lda     sprh_newx
+        sta     sprh_x,x
+        lda     sprh_newy
+        sta     sprh_y,x
+        jsr     sprh_draw_one
+        lda     sprh_flags_tmp
+        rts
+@visible:
+        ; Old rectangle geometry.
+        lda     sprh_oldx
+        jsr     sprh_div6
+        lda     sprh_col
+        sta     sprh_oldcol
+        lda     sprh_phase
+        sta     sprh_tmp
+        lda     sprh_w,x
+        sta     sprh_oldcnt
+        lda     sprh_tmp
+        beq     @oldnp
+        inc     sprh_oldcnt
+@oldnp:
+        lda     sprh_oldcnt
+        clc
+        adc     #2
+        sta     sprh_oldw
+        lda     sprh_oldcol
+        sec
+        sbc     #1
+        sta     sprh_oldleft
+        clc
+        adc     sprh_oldw
+        sta     sprh_oldright
+
+        ; New rectangle geometry.
+        lda     sprh_newx
+        jsr     sprh_div6
+        lda     sprh_col
+        sta     sprh_newcol
+        lda     sprh_phase
+        sta     sprh_tmp
+        lda     sprh_w,x
+        sta     sprh_newcnt
+        lda     sprh_tmp
+        beq     @newnp
+        inc     sprh_newcnt
+@newnp:
+        lda     sprh_newcnt
+        clc
+        adc     #2
+        sta     sprh_neww
+        lda     sprh_newcol
+        sec
+        sbc     #1
+        sta     sprh_newleft
+        clc
+        adc     sprh_neww
+        sta     sprh_newright
+
+        ; Keep the old background: the draw below overwrites the undo buffer.
+        jsr     sprh_undo_ptr
+        lda     #0
+        sta     sprh_tmp2
+        lda     sprh_h,x
+        sta     sprh_tmp
+@mul:
+        lda     sprh_tmp2
+        clc
+        adc     sprh_oldw
+        sta     sprh_tmp2
+        dec     sprh_tmp
+        bne     @mul
+        ldy     #0
+@copyold:
+        lda     (sprh_undo),y
+        sta     sprh_oldundo,y
+        iny
+        cpy     sprh_tmp2
+        bne     @copyold
+
+        ; Draw the new image over the old one.
+        lda     sprh_newx
+        sta     sprh_x,x
+        lda     sprh_newy
+        sta     sprh_y,x
+        jsr     sprh_draw_one
+
+        ; The new undo buffer saved the old sprite in the overlap; replace
+        ; those bytes with the real background from the old undo buffer.
+        lda     sprh_oldleft
+        cmp     sprh_newleft
+        bcs     @ol
+        lda     sprh_newleft
+@ol:
+        sta     sprh_rc_x0
+        lda     sprh_oldright
+        cmp     sprh_newright
+        bcc     @or
+        lda     sprh_newright
+@or:
+        sta     sprh_rc_x1
+        lda     sprh_oldy
+        cmp     sprh_newy
+        bcs     @oy
+        lda     sprh_newy
+@oy:
+        sta     sprh_rc_y0
+        lda     sprh_oldy
+        clc
+        adc     sprh_h,x
+        sta     sprh_tmp
+        lda     sprh_newy
+        clc
+        adc     sprh_h,x
+        cmp     sprh_tmp
+        bcs     @oy1
+        sta     sprh_tmp
+@oy1:
+        lda     sprh_tmp
+        sta     sprh_rc_y1
+        lda     sprh_rc_x0
+        cmp     sprh_rc_x1
+        bcs     @no_overlap
+        lda     sprh_rc_y0
+        cmp     sprh_rc_y1
+        bcs     @no_overlap
+        jsr     sprh_rect_undo
+@no_overlap:
+
+        ; Restore the old bytes the new image does not cover.
+        ; Top band: old rows above the new rectangle.
+        lda     sprh_newy
+        cmp     sprh_oldy
+        bcc     @top_done
+        beq     @top_done
+        lda     sprh_oldy
+        clc
+        adc     sprh_h,x
+        sta     sprh_tmp
+        lda     sprh_newy
+        cmp     sprh_tmp
+        bcc     @top_y1
+        lda     sprh_tmp
+@top_y1:
+        sta     sprh_rc_y1
+        lda     sprh_oldy
+        sta     sprh_rc_y0
+        lda     sprh_oldleft
+        sta     sprh_rc_x0
+        lda     sprh_oldright
+        sta     sprh_rc_x1
+        jsr     sprh_rect_screen
+@top_done:
+
+        ; Bottom band: old rows below the new rectangle.
+        lda     sprh_oldy
+        clc
+        adc     sprh_h,x
+        sta     sprh_rc_y1
+        lda     sprh_newy
+        clc
+        adc     sprh_h,x
+        cmp     sprh_oldy
+        bcs     @bot_y0
+        lda     sprh_oldy
+@bot_y0:
+        sta     sprh_rc_y0
+        lda     sprh_rc_y0
+        cmp     sprh_rc_y1
+        bcs     @bot_done
+        lda     sprh_oldleft
+        sta     sprh_rc_x0
+        lda     sprh_oldright
+        sta     sprh_rc_x1
+        jsr     sprh_rect_screen
+@bot_done:
+
+        ; Middle band: old rows the new rectangle overlaps.
+        lda     sprh_oldy
+        cmp     sprh_newy
+        bcs     @my0
+        lda     sprh_newy
+@my0:
+        sta     sprh_rc_y0
+        lda     sprh_oldy
+        clc
+        adc     sprh_h,x
+        sta     sprh_tmp
+        lda     sprh_newy
+        clc
+        adc     sprh_h,x
+        cmp     sprh_tmp
+        bcs     @my1
+        sta     sprh_tmp
+@my1:
+        lda     sprh_tmp
+        sta     sprh_rc_y1
+        lda     sprh_rc_y0
+        cmp     sprh_rc_y1
+        bcs     @mid_done
+
+        ; Left part: old columns left of the new rectangle.
+        lda     sprh_oldleft
+        sta     sprh_rc_x0
+        lda     sprh_oldright
+        cmp     sprh_newleft
+        bcc     @ml1
+        lda     sprh_newleft
+@ml1:
+        sta     sprh_rc_x1
+        lda     sprh_rc_x0
+        cmp     sprh_rc_x1
+        bcs     @ml_done
+        jsr     sprh_rect_screen
+@ml_done:
+
+        ; Right part: old columns right of the new rectangle.
+        lda     sprh_oldleft
+        cmp     sprh_newright
+        bcs     @mr0
+        lda     sprh_newright
+@mr0:
+        sta     sprh_rc_x0
+        lda     sprh_oldright
+        sta     sprh_rc_x1
+        lda     sprh_rc_x0
+        cmp     sprh_rc_x1
+        bcs     @mid_done
+        jsr     sprh_rect_screen
+@mid_done:
+        lda     sprh_flags_tmp
+        rts
+.endproc
+
+; Copy a rectangle from the saved old background to the screen.
+;   sprh_rc_x0/y0 = top-left, sprh_rc_x1/y1 = exclusive bottom-right.
+.proc sprh_rect_screen
+        lda     sprh_rc_x1
+        cmp     sprh_rc_x0
+        bcs     @xok
+        rts
+@xok:
+        bne     @xok2
+        rts
+@xok2:
+        sec
+        sbc     sprh_rc_x0
+        sta     sprh_rc_cols
+        lda     sprh_rc_y1
+        cmp     sprh_rc_y0
+        bcs     @yok
+        rts
+@yok:
+        bne     @yok2
+        rts
+@yok2:
+        sec
+        sbc     sprh_rc_y0
+        sta     sprh_rc_rows
+        jsr     sprh_calc_off
+        lda     #<sprh_oldundo
+        clc
+        adc     sprh_rc_off
+        sta     sprh_src
+        lda     #>sprh_oldundo
+        adc     #0
+        sta     sprh_src+1
+        lda     sprh_oldw
+        sta     sprh_rc_srcstride
+        lda     sprh_rc_y0
+        jsr     sprh_rowbase
+        lda     sprh_p
+        clc
+        adc     sprh_rc_x0
+        sta     sprh_dst
+        lda     sprh_p+1
+        adc     #0
+        sta     sprh_dst+1
+        lda     #SPRH_COLS
+        sta     sprh_rc_dststride
+        jsr     sprh_copy_rect
+        rts
+.endproc
+
+; Copy a rectangle from the saved old background into the new undo buffer.
+.proc sprh_rect_undo
+        lda     sprh_rc_x1
+        cmp     sprh_rc_x0
+        bcs     @xok
+        rts
+@xok:
+        bne     @xok2
+        rts
+@xok2:
+        sec
+        sbc     sprh_rc_x0
+        sta     sprh_rc_cols
+        lda     sprh_rc_y1
+        cmp     sprh_rc_y0
+        bcs     @yok
+        rts
+@yok:
+        bne     @yok2
+        rts
+@yok2:
+        sec
+        sbc     sprh_rc_y0
+        sta     sprh_rc_rows
+        jsr     sprh_calc_off
+        lda     #<sprh_oldundo
+        clc
+        adc     sprh_rc_off
+        sta     sprh_src
+        lda     #>sprh_oldundo
+        adc     #0
+        sta     sprh_src+1
+        lda     sprh_oldw
+        sta     sprh_rc_srcstride
+        lda     sprh_rc_y0
+        sec
+        sbc     sprh_newy
+        beq     @norows
+        sta     sprh_rc_tmp
+        lda     #0
+        sta     sprh_rc_off2
+@mul:
+        lda     sprh_rc_off2
+        clc
+        adc     sprh_neww
+        sta     sprh_rc_off2
+        dec     sprh_rc_tmp
+        bne     @mul
+        jmp     @addx
+@norows:
+        lda     #0
+        sta     sprh_rc_off2
+@addx:
+        lda     sprh_rc_x0
+        sec
+        sbc     sprh_newleft
+        clc
+        adc     sprh_rc_off2
+        sta     sprh_rc_off2
+        jsr     sprh_undo_ptr
+        lda     sprh_undo
+        clc
+        adc     sprh_rc_off2
+        sta     sprh_dst
+        lda     sprh_undo+1
+        adc     #0
+        sta     sprh_dst+1
+        lda     sprh_neww
+        sta     sprh_rc_dststride
+        jsr     sprh_copy_rect
+        rts
+.endproc
+
+; sprh_rc_off = (sprh_rc_y0 - sprh_oldy) * sprh_oldw + (sprh_rc_x0 - sprh_oldleft)
+.proc sprh_calc_off
+        lda     sprh_rc_y0
+        sec
+        sbc     sprh_oldy
+        beq     @norows
+        sta     sprh_rc_tmp
+        lda     #0
+        sta     sprh_rc_off
+@mul:
+        lda     sprh_rc_off
+        clc
+        adc     sprh_oldw
+        sta     sprh_rc_off
+        dec     sprh_rc_tmp
+        bne     @mul
+        jmp     @addx
+@norows:
+        lda     #0
+        sta     sprh_rc_off
+@addx:
+        lda     sprh_rc_x0
+        sec
+        sbc     sprh_oldleft
+        clc
+        adc     sprh_rc_off
+        sta     sprh_rc_off
+        rts
+.endproc
+
+; Copy sprh_rc_cols bytes x sprh_rc_rows rows from (sprh_rc_src) to
+; (sprh_rc_dst), advancing by the given strides.
+.proc sprh_copy_rect
+        lda     sprh_rc_rows
+        sta     sprh_rc_r
+@row:
+        ldy     #0
+@col:
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        bne     @col
+        lda     sprh_src
+        clc
+        adc     sprh_rc_srcstride
+        sta     sprh_src
+        lda     sprh_src+1
+        adc     #0
+        sta     sprh_src+1
+        lda     sprh_dst
+        clc
+        adc     sprh_rc_dststride
+        sta     sprh_dst
+        lda     sprh_dst+1
+        adc     #0
+        sta     sprh_dst+1
+        dec     sprh_rc_r
+        bne     @row
         rts
 .endproc
 
@@ -1021,6 +1507,34 @@ sprh_r:         .byte 0
 sprh_cnt:       .byte 0
 sprh_flags_tmp: .byte 0
 sprh_slot:      .byte 0
+sprh_oldx:      .byte 0
+sprh_oldy:      .byte 0
+sprh_newx:      .byte 0
+sprh_newy:      .byte 0
+sprh_oldvis:    .byte 0
+sprh_oldcol:    .byte 0
+sprh_newcol:    .byte 0
+sprh_oldcnt:    .byte 0
+sprh_newcnt:    .byte 0
+sprh_oldw:      .byte 0
+sprh_neww:      .byte 0
+sprh_oldleft:   .byte 0
+sprh_newleft:   .byte 0
+sprh_oldright:  .byte 0
+sprh_newright:  .byte 0
+sprh_rc_x0:     .byte 0
+sprh_rc_y0:     .byte 0
+sprh_rc_x1:     .byte 0
+sprh_rc_y1:     .byte 0
+sprh_rc_cols:   .byte 0
+sprh_rc_rows:   .byte 0
+sprh_rc_r:      .byte 0
+sprh_rc_tmp:    .byte 0
+sprh_rc_off:    .byte 0
+sprh_rc_off2:   .byte 0
+sprh_rc_srcstride: .byte 0
+sprh_rc_dststride: .byte 0
+sprh_oldundo:   .res 72
 sprh_nx:        .byte 0
 sprh_ny:        .byte 0
 sprh_tmp:       .byte 0
