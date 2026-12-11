@@ -397,3 +397,9 @@ sprite-editor/   BASIC pixel designer and binary format (separate project)
 - The libraries are not re-entrant and are not safe to call from an
   interrupt while the main program is using them.  They reserve zero page
   `$F0`–`$F7` (text) and `$E8`–`$EF` (HIRES).
+
+## Licence
+
+Released under the DILLIGAF licence (version 1).  See [LICENSE](LICENSE)
+for the full terms.  In short: do what you like with it, there are no
+guarantees.
