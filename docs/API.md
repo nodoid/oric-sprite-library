@@ -2,7 +2,9 @@
 
 All routines are ordinary 6502 `JSR` targets.  Arguments are passed in
 registers or in the library's two byte variables `spr_dx` and `spr_dy`.
-The library uses zero page `$F0`–`$F7`; keep those eight bytes free.
+The text library uses zero page `$F0`–`$F7`; the optional HIRES module
+uses `$E8`–`$EF`.  Keep those bytes free.  The text API is described
+first; the HIRES module follows the same model with an `sprh_` prefix.
 
 Tested with cc65 2.19 (`ca65`/`ld65`), on Oricutron 1.2 WIP rev `002279f`
 (Atmos, Oric-1 and Telestrat machine models).
@@ -16,6 +18,7 @@ Tested with cc65 2.19 (`ca65`/`ld65`), on Oricutron 1.2 WIP rev `002279f`
 - [Routine contracts](#routine-contracts)
 - [Colours and attributes](#colours-and-attributes)
 - [Collision rules](#collision-rules)
+- [HIRES module](#hires-module)
 - [Memory and linker requirements](#memory-and-linker-requirements)
 - [Jump table](#jump-table)
 - [Loading the demo](#loading-the-demo)
@@ -405,6 +408,117 @@ ay < by+bh  and  by < ay+ah
 It uses the current `x`, `y`, `w`, `h` values, so call it after movement.
 It is independent of `spr_begin`/`spr_end` and independent of visibility.
 
+## HIRES module
+
+`sprhires.s` is an optional backend for the Oric HIRES bitmap screen.  It
+uses the same eight-slot table design and frame model as the text library,
+but draws pixels.  The text library is independent; a program can link
+both, but only one video mode is displayed at a time.
+
+### HIRES screen model
+
+The HIRES screen is 240 by 200 pixels in 8000 bytes at `$A000`–`$BF3F`:
+40 bytes per row, 200 rows, six pixels per byte.  Bit 0 is the leftmost
+pixel:
+
+```
+byte:  bit 5 4 3 2 1 0
+       pixel 5 4 3 2 1 0
+```
+
+A byte with bits 5 and 6 clear is a serial attribute: values 0–7 select
+ink, 16–23 paper, 24–31 the video mode and 8–15 text style.  `sprh_init`
+writes `$1E` to `$BFDF` to select 50 Hz HIRES and fills the screen with
+`$40`, a pixel byte with bit 6 set and no pixels.  (`$00` would be an
+ink-0 attribute and would black out the rest of every row.)
+
+A sprite is `w` byte columns by `h` pixel rows, `1 <= w <= 6`,
+`1 <= h <= 8`.  For each row the library writes:
+
+| Cell | Byte |
+| --- | --- |
+| `x-1` | sprite ink 0–7 |
+| `x .. x+w-1` | `$40 OR bitmap byte` |
+| `x+w` | `sprh_bgink` 0–7 |
+
+The two attribute cells always occupy six visible pixels, so the visible
+footprint is `w+2` bytes and both margins must be kept clear.  Horizontal
+coordinates are byte columns (6-pixel steps); vertical coordinates are
+pixel rows.  An attribute cell shows the paper colour, which is black
+unless the background changes it; this is the normal 6-pixel gap beside
+a sprite.
+
+### HIRES definitions
+
+`sprh_new` takes the same five-byte header followed by `w*h` bitmap
+bytes:
+
+```asm
+ship_def:
+        .byte 10, 100, 3, 2, 6    ; x, y, w, h, ink
+        .byte $00, $07, $00       ; row 0, six pixels per byte
+        .byte $3F, $3F, $3F       ; row 1
+```
+
+Bit 0 is the leftmost of the six pixels; set pixels use the sprite ink.
+Valid ranges are `1 <= x`, `x+w <= 39`, `y+h <= 200`, `1 <= w <= 6`,
+`1 <= h <= 8`; `ink` is masked with 7.  The shape bytes are referenced,
+not copied, so the definition must stay resident.
+
+### HIRES frame model
+
+Identical to the text library: `sprh_begin`, game logic, `sprh_end`.
+`sprh_new` is drawn by the next `sprh_end`; `sprh_delete` between
+`sprh_begin` and `sprh_end` removes the slot after its image was erased.
+Overlapping sprites are resolved by slot order.
+
+### HIRES routines
+
+| Routine | Jump offset | Entry | Result |
+| --- | --- | --- | --- |
+| `sprh_init` | 0 | — | Select HIRES, clear screen and slots |
+| `sprh_new` | 3 | `X/Y` = definition pointer | `A` = slot or `$FF`, `X` = slot |
+| `sprh_delete` | 6 | `X` = slot | Slot cleared |
+| `sprh_begin` | 9 | — | Erase all visible sprites |
+| `sprh_end` | 12 | — | Draw all live sprites |
+| `sprh_move` | 15 | `X` = slot, `sprh_dx`/`sprh_dy` | `A` = collision flags |
+| `sprh_move_dir` | 18 | `X` = slot, `A` = direction 0–7 | `A` = collision flags |
+| `sprh_colour` | 21 | `X` = slot, `A` = ink 0–7 | Ink changed |
+| `sprh_touch` | 24 | `X`/`Y` = slots | `A` = 1 overlap, 0 no |
+
+The contracts match `spr_new`, `spr_delete`, `spr_begin`, `spr_end`,
+`spr_move`, `spr_move_dir`, `spr_colour` and `spr_touch` from the text
+section, with these differences:
+
+- `sprh_init` also switches the ULA to 50 Hz HIRES, sets `sprh_bgink` to
+  7 and clears `sprh_dx`/`sprh_dy`.  To return to text, write `$1A`
+  (`SPRH_TEXTMODE`) to `$BFDF` and call `spr_init` or clear the text
+  screen yourself.
+- `sprh_dx` and `sprh_dy` are byte-column and pixel-row deltas, normally
+  -1, 0 or +1.  Only the destination is tested.
+- `sprh_move`/`sprh_move_dir` treat a byte as solid when bits 5 and 6 are
+  not both clear and any of bits 0–5 is set.  Attribute bytes are clear.
+  Bounds are `x < 1`, `x+w > 39` and `y+h > 200`.
+- `sprh_touch` compares byte-column/pixel-row rectangles.  It is
+  pixel-accurate vertically and 6-pixel-accurate horizontally.
+- There is no `sprh_glyph`; the bitmap is part of the definition.
+- `sprh_bgink` defaults to 7 (white) and is written at `x+w` on every
+  row.  Set it to the surrounding ink if the background is not white.
+
+### HIRES memory
+
+| Segment | Contents | Size |
+| --- | --- | --- |
+| `CODE` | routines and jump table | 956 bytes |
+| `RODATA` | eight direction X and Y bytes | 56 bytes |
+| `DATA` | slot arrays and scratch | 102 bytes |
+| `SPRHTAB` | eight 64-byte undo areas | 512 bytes |
+
+Total HIRES footprint: 1626 bytes plus 8 bytes of zero page at `$E8`–`$EF`
+(`sprh_dst`, `sprh_src`, `sprh_undo`, `sprh_p`).  `SPRHTAB` must be page
+aligned; the undo pointer is `sprh_undo_tab + slot*64`.  In the supplied
+build the jump table starts at `$07A9` and code runs to `$0B64`.
+
 ## Memory and linker requirements
 
 ### Zero page
@@ -428,22 +542,29 @@ The library emits:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines and jump table | 941 bytes |
+| `CODE` | routines and jump table | 940 bytes |
 | `RODATA` | 28 row-address low bytes, 28 high bytes | 56 bytes |
 | `DATA` | slot arrays and scratch | 83 bytes |
 | `SPRTAB` | eight 32-byte undo areas | 256 bytes |
 
+Total text footprint: 1335 bytes.
+
 `SPRTAB` **must be page aligned**, because the undo pointer is formed by
 putting the slot number in the low byte and the page in the high byte.
+The HIRES module's `SPRHTAB` (512 bytes) must be page aligned too; it
+uses `slot*64` addressing.  Its zero page is separate (`$E8`–`$EF`), so
+both modules may be linked, though only one can be displayed at a time.
 The supplied `src/oric.cfg` does this with:
 
 ```
 SEGMENTS {
-    SPRTAB: load = RAM, type = rw, align = $100;
+    SPRTAB:  load = RAM, type = rw, align = $100;
+    SPRHTAB: load = RAM, type = rw, align = $100;
 }
 ```
 
-If you use your own linker configuration, add that line.  The other
+The second line is only needed when linking `sprhires.s`.  If you use your
+own linker configuration, add the lines you need.  The other
 segments can be placed anywhere in RAM.  The library has no fixed load
 address; the supplied tape loads at `$0500`, but the code is relocatable
 as long as it is linked for the address where it will run.
@@ -453,9 +574,11 @@ The undo buffer is large enough for the worst case: a 4x4 sprite needs
 
 ### Screen and charset
 
-The library reads and writes the standard text screen at `$BB80` and the
-character set at `$B400`.  It assumes text mode; it does not switch modes
-or save the screen.  `spr_init` overwrites the whole 40x28 screen.
+The text library reads and writes the standard text screen at `$BB80`
+and the character set at `$B400`.  It assumes text mode and does not
+switch modes or save the screen; `spr_init` overwrites the whole 40x28
+screen.  The HIRES module uses `$A000`–`$BF3F` and selects HIRES itself;
+`sprh_init` overwrites the whole bitmap screen.
 
 ## Jump table
 
@@ -477,7 +600,25 @@ offset  routine
 
 Each entry is `JMP routine` (three bytes).  The table's address is not
 fixed by the library; look up `spr_jumps` in your linker map.  The
-supplied build places it at `$0853` (code then runs to `$0BFF`).
+supplied build places it at `$0853` (code then runs to `$0BFE`).
+
+The HIRES jump table `sprh_jumps` has the same layout with nine entries:
+
+```
+offset  routine
+0       sprh_init
+3       sprh_new
+6       sprh_delete
+9       sprh_begin
+12      sprh_end
+15      sprh_move
+18      sprh_move_dir
+21      sprh_colour
+24      sprh_touch
+```
+
+The supplied HIRES build places it at `$07A9` (code then runs to
+`$0B64`).
 
 ## Loading the demo
 
@@ -503,11 +644,20 @@ Stratos, which does not have the Oric-1/Atmos cassette BASIC.  In the
 Oricutron Telestrat test the binary was loaded through Telemon and
 started at `$0500`; the TAP cannot be CLOADed on that machine.
 
+`bin/sprhires.tap` uses the same format and addresses, with the name
+`SPRHIRES`; `bin/sprhires.bin` is its 2560-byte raw image.  Load the raw
+HIRES binary at `$0500` on Telestrat/Stratos.
+
 ## Limitations
 
-- Text mode only: 40x28 cells, 6x8 pixels per cell.  No HIRES, no
-  pixel-granular positioning.
-- Maximum eight sprites; maximum 4x4 cells each.
+- The text backend is limited to 40x28 cells and 6x8 pixels per cell;
+  text positions are whole cells.
+- The HIRES backend has 6-pixel horizontal granularity (byte columns) and
+  1-pixel vertical granularity.  Its attribute cells at `x-1` and `x+w`
+  occupy visible 6-pixel cells, so both margins must be clear and a
+  sprite beside a wall blanks that wall cell.
+- Maximum eight sprites; maximum 4x4 cells in text mode or 6x8 bytes in
+  HIRES mode.
 - One ink per sprite per frame.  Paper cannot be changed per sprite.
 - The two attribute cells at `x-1` and `x+w` are overwritten every row.
   They must be clear, and a sprite at a screen edge blanks the edge cell.
@@ -525,16 +675,25 @@ started at `$0500`; the TAP cannot be CLOADed on that machine.
 
 ## Verification
 
-The demo was run in Oricutron 1.2 WIP (rev `002279f`) with the real ROMs:
+The demos were run in Oricutron 1.2 WIP (rev `002279f`) with the real
+ROMs:
 
-- **Atmos** (`basic11b.rom`): tape autostart, screen/colour rendering,
-  arrow-key movement in all four directions and diagonals, background
-  blocking at the border, and collision counter increments.
-- **Oric-1** (`basic10.rom`): tape autostart, same display and collision
-  behaviour, right-arrow movement.
-- **Telestrat** (`telmon24.rom`): raw binary at `$0500` (the TAP format is
-  not loadable there), same display, colour, collision and right-arrow
-  movement.
+- **Text on Atmos** (`basic11b.rom`): tape autostart, screen/colour
+  rendering, arrow-key movement in all four directions and diagonals,
+  background blocking at the border, and collision counter increments.
+- **Text on Oric-1** (`basic10.rom`): tape autostart, same display and
+  collision behaviour, right-arrow movement.
+- **Text on Telestrat** (`telmon24.rom`): raw binary at `$0500` (the TAP
+  format is not loadable there), same display, colour, collision and
+  right-arrow movement.
+- **HIRES on Atmos**: tape autostart and raw binary, bitmap display,
+  colours, right/left/up/down and diagonal movement, border blocking at
+  `x=2/35` and `y=8/187`, collision recolouring, and clean save/restore.
+- **HIRES on Oric-1 and Telestrat**: raw binary at `$0500`, bitmap
+  display, colours, right-arrow movement to the right border, collisions.
+- **py65 checks**: invalid text and HIRES definitions, ink masking, both
+  `move_dir` routines in all eight directions, wall blocking and sliding,
+  and `spr_touch`/`sprh_touch` overlap and edge cases.
 
 Oricutron was instrumented locally with a screen-memory dump and a key
 injection hook for automated verification.  Those hooks are not part of

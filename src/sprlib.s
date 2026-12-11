@@ -282,7 +282,6 @@ spr_jumps:
         txa
         pha
         lda     spr_tmp
-        asl     a
         tay
         lda     spr_dirx,y
         sta     spr_dx
