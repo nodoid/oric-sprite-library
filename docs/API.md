@@ -13,6 +13,7 @@ Tested with cc65 2.19 (`ca65`/`ld65`), on Oricutron 1.2 WIP rev `002279f`
 
 - [Screen model](#screen-model)
 - [Sprite definitions](#sprite-definitions)
+- [Importing designer sprites](#importing-designer-sprites)
 - [The frame model](#the-frame-model)
 - [Routine summary](#routine-summary)
 - [Routine contracts](#routine-contracts)
@@ -108,6 +109,40 @@ the slot and marks the sprite live.  On failure (`w`/`h` out of range,
 slot not live.  It writes the copied fields before validation, so do not
 rely on a failed slot's contents.
 
+## Importing designer sprites
+
+The [sprite designer](../sprite-editor/README.md) saves its output in the
+same definition layout.  A text sprite can therefore be imported with one
+call instead of uploading glyphs by hand:
+
+```asm
+        ldx #<$9C05        ; block: x,y,w,h,ink, codes, glyphs
+        ldy #>$9C05
+        jsr spr_load       ; A = slot or $FF
+```
+
+`spr_load` reads the first screen code from offset 5 of the block, uploads
+`w*h` glyphs from the trailing glyph area with `spr_glyph`, then calls
+`spr_new`.  The block header and codes are at offsets 0–4 and 5–`5+w*h-1`;
+the glyphs follow at `5+w*h`, eight bytes per cell.  The code run must stay
+inside `$20..$7F`.
+
+For HIRES, the block is already a `sprh_new` definition, so the import is
+one call:
+
+```asm
+        ldx #<$9C05
+        ldy #>$9C05
+        jsr sprh_load      ; A = slot or $FF
+```
+
+A collection saved by the designer starts with a five-byte header at
+`$9C00`: `'S'`, `'P'`, version 1, mode (1 = text, 2 = HIRES), count.  The
+records start at `$9C05`, each 149 bytes, so record `i` is
+`$9C00 + 5 + i*149`.  Pass that record address directly to `spr_load` or
+`sprh_load`.  A standalone 149-byte block from an older single-sprite save
+can still be passed to the same routines.
+
 ## The frame model
 
 Sprites are save-under/restore sprites.  Use one begin/end pair per
@@ -162,6 +197,8 @@ Consequences:
 | `spr_colour` | 21 | `X` = slot, `A` = ink 0–7 | Ink changed |
 | `spr_touch` | 24 | `X` = slot A, `Y` = slot B | `A` = 1 overlap, 0 no |
 | `spr_glyph` | 27 | `A` = code, `X/Y` = 8-byte glyph | Glyph uploaded |
+| `spr_load` | 30 | `X/Y` = editor block | `A` = slot or `$FF` |
+| `spr_setpos` | 33 | `X` = slot, `A` = x, `Y` = y | `A` = 1 valid, 0 invalid |
 
 The jump offset is the byte offset from `spr_jumps`; every entry is a
 three-byte `JMP`.  The table's address depends on where the library is
@@ -202,6 +239,22 @@ Allocates the lowest slot whose live bit is clear, copies `x`, `y`, `w`,
 
 The new sprite is live but not visible until the next `spr_end`.
 Clobbers `A`, `X`, `Y` and zero-page scratch.
+
+### `spr_load`
+
+```
+in:   X = low byte of editor block address
+      Y = high byte of editor block address
+out:  A = slot 0..7, or $FF if no slot / invalid block
+```
+
+Imports a text block: five-byte header (`x,y,w,h,ink`), `w*h` screen codes,
+then `w*h*8` glyph bytes.  The first code is read from offset 5; all codes
+in the run must be printable (`$20..$7F`).  The glyphs are uploaded with
+`spr_glyph` under those codes, then `spr_new` validates and registers the
+sprite.  This is the one-call import for designer output; the block must
+stay resident.  Clobbers the same registers and zero-page scratch as
+`spr_new` and `spr_glyph`.
 
 ### `spr_delete`
 
@@ -275,6 +328,21 @@ Converts the direction to `spr_dx`/`spr_dy` and jumps to `spr_move`.
 Directions outside 0–7 index beyond the direction table and are not
 supported.  The library's direction constants are `SPR_UP` through
 `SPR_UPLEFT` in `sprlib.inc`.
+
+### `spr_setpos`
+
+```
+in:   X = slot 0..7
+      A = x (1..39-w)
+      Y = y (0..27-h)
+out:  A = 1 if the position is valid, 0 otherwise
+```
+
+Sets the slot's `x` and `y` directly.  Bounds are the same as `spr_new`.
+The routine does not draw or erase anything; call it between `spr_begin`
+and `spr_end`, after the old image has been erased, or before the sprite
+is first drawn.  On failure the old position is kept.  `X` and `Y` are
+preserved.
 
 ### `spr_colour`
 
@@ -443,10 +511,11 @@ A sprite is `w` byte columns by `h` pixel rows, `1 <= w <= 6`,
 
 The two attribute cells always occupy six visible pixels, so the visible
 footprint is `w+2` bytes and both margins must be kept clear.  Horizontal
-coordinates are byte columns (6-pixel steps); vertical coordinates are
-pixel rows.  An attribute cell shows the paper colour, which is black
-unless the background changes it; this is the normal 6-pixel gap beside
-a sprite.
+coordinates are pixel columns; `sprh_end` shifts the bitmap by `x MOD 6`
+and composes neighbouring screen bytes, so sprites move in one-pixel
+steps.  Vertical coordinates are pixel rows.  An attribute cell shows the
+paper colour, which is black unless the background changes it; this is
+the normal 6-pixel gap beside a sprite.
 
 ### HIRES definitions
 
@@ -455,13 +524,13 @@ bytes:
 
 ```asm
 ship_def:
-        .byte 10, 100, 3, 2, 6    ; x, y, w, h, ink
+        .byte 108, 100, 3, 2, 6   ; x, y, w, h, ink
         .byte $00, $07, $00       ; row 0, six pixels per byte
         .byte $3F, $3F, $3F       ; row 1
 ```
 
 Bit 0 is the leftmost of the six pixels; set pixels use the sprite ink.
-Valid ranges are `1 <= x`, `x+w <= 39`, `y+h <= 200`, `1 <= w <= 6`,
+Valid ranges are `6 <= x`, `x + 6*w <= 234`, `y + h <= 200`, `1 <= w <= 6`,
 `1 <= h <= 8`; `ink` is masked with 7.  The shape bytes are referenced,
 not copied, so the definition must stay resident.
 
@@ -485,6 +554,8 @@ Overlapping sprites are resolved by slot order.
 | `sprh_move_dir` | 18 | `X` = slot, `A` = direction 0–7 | `A` = collision flags |
 | `sprh_colour` | 21 | `X` = slot, `A` = ink 0–7 | Ink changed |
 | `sprh_touch` | 24 | `X`/`Y` = slots | `A` = 1 overlap, 0 no |
+| `sprh_load` | 27 | `X/Y` = editor block | `A` = slot or `$FF` |
+| `sprh_setpos` | 30 | `X` = slot, `A` = x, `Y` = y | `A` = 1 valid, 0 invalid |
 
 The contracts match `spr_new`, `spr_delete`, `spr_begin`, `spr_end`,
 `spr_move`, `spr_move_dir`, `spr_colour` and `spr_touch` from the text
@@ -494,14 +565,18 @@ section, with these differences:
   7 and clears `sprh_dx`/`sprh_dy`.  To return to text, write `$1A`
   (`SPRH_TEXTMODE`) to `$BFDF` and call `spr_init` or clear the text
   screen yourself.
-- `sprh_dx` and `sprh_dy` are byte-column and pixel-row deltas, normally
+- `sprh_dx` and `sprh_dy` are pixel-column and pixel-row deltas, normally
   -1, 0 or +1.  Only the destination is tested.
 - `sprh_move`/`sprh_move_dir` treat a byte as solid when bits 5 and 6 are
   not both clear and any of bits 0–5 is set.  Attribute bytes are clear.
   Bounds are `x < 1`, `x+w > 39` and `y+h > 200`.
-- `sprh_touch` compares byte-column/pixel-row rectangles.  It is
-  pixel-accurate vertically and 6-pixel-accurate horizontally.
+- `sprh_touch` compares pixel-accurate horizontal rectangles and
+  pixel-row vertical rectangles.
 - There is no `sprh_glyph`; the bitmap is part of the definition.
+- `sprh_load` is the named import entry point for designer records and is
+  a direct alias of `sprh_new`.
+- `sprh_setpos` takes a pixel-column `x` (`6..234-6*w`) and pixel-row
+  `y` (`0..199-h`) and has the same contract as `spr_setpos`.
 - `sprh_bgink` defaults to 7 (white) and is written at `x+w` on every
   row.  Set it to the surrounding ink if the background is not white.
 
@@ -509,15 +584,15 @@ section, with these differences:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines and jump table | 956 bytes |
-| `RODATA` | eight direction X and Y bytes | 56 bytes |
-| `DATA` | slot arrays and scratch | 102 bytes |
-| `SPRHTAB` | eight 64-byte undo areas | 512 bytes |
+| `CODE` | routines, jump table and direction tables | 1445 bytes |
+| `DATA` | slot arrays and scratch | 96 bytes |
+| `SPRHTAB` | eight 72-byte undo areas | 576 bytes |
 
-Total HIRES footprint: 1626 bytes plus 8 bytes of zero page at `$E8`–`$EF`
+Total HIRES footprint: 2117 bytes plus 8 bytes of zero page at `$E8`–`$EF`
 (`sprh_dst`, `sprh_src`, `sprh_undo`, `sprh_p`).  `SPRHTAB` must be page
-aligned; the undo pointer is `sprh_undo_tab + slot*64`.  In the supplied
-build the jump table starts at `$07A9` and code runs to `$0B64`.
+aligned; the undo pointer is `sprh_undo_tab + slot*72`.  In the supplied
+build the jump table starts at `$07AD`, code runs to `$0D51`, and the undo
+table follows at `$0E00`–`$103F`.
 
 ## Memory and linker requirements
 
@@ -542,17 +617,17 @@ The library emits:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines and jump table | 940 bytes |
+| `CODE` | routines and jump table | 1159 bytes |
 | `RODATA` | 28 row-address low bytes, 28 high bytes | 56 bytes |
 | `DATA` | slot arrays and scratch | 83 bytes |
 | `SPRTAB` | eight 32-byte undo areas | 256 bytes |
 
-Total text footprint: 1335 bytes.
+Total text footprint: 1554 bytes.
 
 `SPRTAB` **must be page aligned**, because the undo pointer is formed by
 putting the slot number in the low byte and the page in the high byte.
-The HIRES module's `SPRHTAB` (512 bytes) must be page aligned too; it
-uses `slot*64` addressing.  Its zero page is separate (`$E8`–`$EF`), so
+The HIRES module's `SPRHTAB` (576 bytes) must be page aligned too; it
+uses `slot*72` addressing.  Its zero page is separate (`$E8`–`$EF`), so
 both modules may be linked, though only one can be displayed at a time.
 The supplied `src/oric.cfg` does this with:
 
@@ -596,13 +671,15 @@ offset  routine
 21      spr_colour
 24      spr_touch
 27      spr_glyph
+30      spr_load
+33      spr_setpos
 ```
 
 Each entry is `JMP routine` (three bytes).  The table's address is not
 fixed by the library; look up `spr_jumps` in your linker map.  The
-supplied build places it at `$0853` (code then runs to `$0BFE`).
+supplied build places it at `$0853` (code then runs to `$0CD9`).
 
-The HIRES jump table `sprh_jumps` has the same layout with nine entries:
+The HIRES jump table `sprh_jumps` has the same layout with eleven entries:
 
 ```
 offset  routine
@@ -615,10 +692,11 @@ offset  routine
 18      sprh_move_dir
 21      sprh_colour
 24      sprh_touch
+27      sprh_load
+30      sprh_setpos
 ```
 
-The supplied HIRES build places it at `$07A9` (code then runs to
-`$0B64`).
+The supplied HIRES build places it at `$07AD` (code then runs to `$0D51`).
 
 ## Loading the demo
 
@@ -645,17 +723,38 @@ Oricutron Telestrat test the binary was loaded through Telemon and
 started at `$0500`; the TAP cannot be CLOADed on that machine.
 
 `bin/sprhires.tap` uses the same format and addresses, with the name
-`SPRHIRES`; `bin/sprhires.bin` is its 2560-byte raw image.  Load the raw
+`SPRHIRES`; `bin/sprhires.bin` is its 2880-byte raw image.  Load the raw
 HIRES binary at `$0500` on Telestrat/Stratos.
+
+`bin/sprswitch.tap` is the same kind of tape, named `SPRSWITCH`.  It
+links both backends and a demo that alternates text and HIRES every ~120
+steps.  `bin/sprswitch.bin` is the 5440-byte raw image, for machines
+without the cassette BASIC.
+
+`bin/sprimport.tap` and `bin/sprimport_text.tap` hold two files each: a
+sample designer collection at `$9C00` (no autorun), then the import demo at
+`$0500` (autorun).  Type `CLOAD""` twice.  To display your own collection,
+load its file first and then load the viewer from `bin/sprimport.tap`.
+`bin/sprimport.bin` is the 4160-byte viewer without the sample, loaded at
+`$0500`.
+
+`bin/sprchain.tap` and `bin/sprchain_text.tap` put a BASIC loader before
+the sample and the viewer.  The loader runs `CLOAD""` twice, so one
+`CLOAD""` loads the collection at `$9C00`, then the viewer at `$0500` and
+starts it.  `bin/sprgame.tap` and `bin/sprgame_text.tap` use the same
+loader for the example game; `bin/sprgame.bin` is its 5184-byte code.
+The game keeps the current score in the HIRES HUD columns 0–2 and the best
+score in columns 4–6; collected items are moved with `spr_setpos` rather
+than deleted, and a completed round is reset by repositioning sprites.
 
 ## Limitations
 
 - The text backend is limited to 40x28 cells and 6x8 pixels per cell;
   text positions are whole cells.
-- The HIRES backend has 6-pixel horizontal granularity (byte columns) and
-  1-pixel vertical granularity.  Its attribute cells at `x-1` and `x+w`
-  occupy visible 6-pixel cells, so both margins must be clear and a
-  sprite beside a wall blanks that wall cell.
+- The HIRES backend positions sprites to the pixel horizontally and
+  vertically, but its attribute cells at `x-1` and `x+w` occupy visible
+  6-pixel cells, so both margins must be clear and a sprite beside a wall
+  blanks that wall cell.  Background collision tests those margins too.
 - Maximum eight sprites; maximum 4x4 cells in text mode or 6x8 bytes in
   HIRES mode.
 - One ink per sprite per frame.  Paper cannot be changed per sprite.
@@ -672,6 +771,9 @@ HIRES binary at `$0500` on Telestrat/Stratos.
 - The library is not re-entrant and not interrupt-safe while in use.
 - `spr_glyph` permanently replaces the selected character glyphs until
   you restore them.
+- A designer collection holds at most six records.  Text records share the
+  character set, so one collection can define at most 32 custom cells
+  (`$60`–`$7F`).
 
 ## Verification
 
@@ -687,13 +789,29 @@ ROMs:
   format is not loadable there), same display, colour, collision and
   right-arrow movement.
 - **HIRES on Atmos**: tape autostart and raw binary, bitmap display,
-  colours, right/left/up/down and diagonal movement, border blocking at
-  `x=2/35` and `y=8/187`, collision recolouring, and clean save/restore.
-- **HIRES on Oric-1 and Telestrat**: raw binary at `$0500`, bitmap
-  display, colours, right-arrow movement to the right border, collisions.
+  colours, right/left/up/down and diagonal movement, one-pixel horizontal
+  positions, border blocking at pixel `x=18/204` and `y=8/187`, collision
+  recolouring, and clean save/restore.
+- **Mode switch on Atmos**: the tape alternates text and HIRES repeatedly,
+  re-uploads the text glyphs and restores the saved charset, and keeps
+  both scenes animating.
+- **HIRES and mode switch on Oric-1 and Telestrat**: raw binaries at
+  `$0500`, bitmap display, colours, movement to the borders, collisions
+  and mode switching.  The switch demo's TAP was also used on Oric-1.
 - **py65 checks**: invalid text and HIRES definitions, ink masking, both
   `move_dir` routines in all eight directions, wall blocking and sliding,
-  and `spr_touch`/`sprh_touch` overlap and edge cases.
+  shifted drawing/erase at every `x MOD 6` phase, margin collision, and
+  `spr_touch`/`sprh_touch` overlap and edge cases.
+- **py65 import and demo checks**: `spr_load` uploaded a two-record text
+  collection under separate code runs and rejected a run past `$7F`;
+  `sprh_load` accepted a HIRES record and rejected an oversized one.  The
+  import demo ran against both sample collections and drew every record.
+- **Chain and game tapes in Oricutron**: each one-tape build loaded its
+  BASIC loader with one `CLOAD`, then the collection and the autorun
+  viewer or game.  The run exposed a `y=0` upward-move wrap in both
+  backends (`255 + h` passed the old bounds test); `spr_check`,
+  `sprh_check`, `spr_setpos` and `sprh_setpos` now reject it, with py65
+  regression checks for the top edge.
 
 Oricutron was instrumented locally with a screen-memory dump and a key
 injection hook for automated verification.  Those hooks are not part of

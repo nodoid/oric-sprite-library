@@ -3,8 +3,9 @@
 ;
 ; Pixel sprites in the Oric HIRES screen: $A000-$BF3F, 200 rows of 40
 ; bytes, six pixels per byte.  A sprite is a rectangle of 1..6 byte
-; columns and 1..8 pixel rows.  Horizontal position is byte aligned;
-; vertical position is pixel accurate.
+; columns and 1..8 pixel rows, positioned at any pixel x and row y.
+; Drawing shifts the bitmap bytes by x % 6, so horizontal movement is
+; one pixel at a time.
 ;
 ; Frame model (identical to the text library):
 ;     jsr sprh_begin     ; erase all sprites, screen shows the background
@@ -16,15 +17,15 @@
 
 .include "sprhires.inc"
 
-.export sprh_init, sprh_new, sprh_delete, sprh_begin, sprh_end
-.export sprh_move, sprh_move_dir, sprh_colour, sprh_touch
+.export sprh_init, sprh_new, sprh_load, sprh_delete, sprh_begin, sprh_end
+.export sprh_move, sprh_move_dir, sprh_setpos, sprh_colour, sprh_touch
 .export sprh_jumps, sprh_bgink, sprh_dx, sprh_dy
 
 .segment "CODE"
 
 ; ---------------------------------------------------------------------------
 ; Jump table.  Offsets: init 0, new 3, delete 6, begin 9, end 12,
-; move 15, move_dir 18, colour 21, touch 24.
+; move 15, move_dir 18, colour 21, touch 24, load 27, setpos 30.
 ; ---------------------------------------------------------------------------
 sprh_jumps:
         jmp     sprh_init       ; 0
@@ -36,6 +37,8 @@ sprh_jumps:
         jmp     sprh_move_dir   ; 18
         jmp     sprh_colour     ; 21
         jmp     sprh_touch      ; 24
+        jmp     sprh_load       ; 27
+        jmp     sprh_setpos     ; 30
 
 ; ---------------------------------------------------------------------------
 ; sprh_init
@@ -139,12 +142,22 @@ sprh_jumps:
         bcs     @bad
 
         lda     sprh_x,x
-        cmp     #1
+        cmp     #SPRH_XMIN
         bcc     @bad
+
+        ; x <= 234 - 6*w, so the right restore cell is on screen.
+        lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
         clc
-        adc     sprh_w,x
-        cmp     #SPRH_COLS
-        bcs     @bad
+        adc     sprh_tmp
+        sta     sprh_tmp
+        lda     #SPRH_XRIGHT
+        sec
+        sbc     sprh_tmp
+        cmp     sprh_x,x
+        bcc     @bad
 
         lda     sprh_y,x
         clc
@@ -166,6 +179,18 @@ sprh_jumps:
 @bad:
         lda     #$FF
         rts
+.endproc
+
+; ---------------------------------------------------------------------------
+; sprh_load
+;   in:  X/Y = pointer to an editor HIRES block
+;   out: A = slot 0..7, or $FF if the block is invalid/full
+; A HIRES editor block is already a sprh_new definition, so this is the
+; named import entry point for designer output.  The block must stay
+; resident.
+; ---------------------------------------------------------------------------
+.proc sprh_load
+        jmp     sprh_new
 .endproc
 
 ; ---------------------------------------------------------------------------
@@ -226,12 +251,12 @@ sprh_jumps:
 
 ; ---------------------------------------------------------------------------
 ; sprh_move
-;   in:  X = slot, sprh_dx/sprh_dy = signed byte/row deltas
+;   in:  X = slot, sprh_dx/sprh_dy = signed pixel/row deltas
 ;   out: A = collision flags (bit 0 = X blocked, bit 1 = Y blocked)
 ; Applies the signed deltas one axis at a time, allowing sliding along
-; obstacles.  Only the destination is tested, not the path, so use a
-; delta of -1, 0 or +1 per step.  Background pixels block movement;
-; other sprites do not.  Call after sprh_begin.
+; obstacles.  Only the destination is tested, not the path, so keep the
+; deltas small.  Background pixels block movement; other sprites do not.
+; Call after sprh_begin.
 ; ---------------------------------------------------------------------------
 .proc sprh_move
         lda     #0
@@ -299,6 +324,53 @@ sprh_jumps:
 .endproc
 
 ; ---------------------------------------------------------------------------
+; sprh_setpos
+;   in:  X = slot, A = x (pixel column), Y = y (pixel row)
+;   out: A = 1 if the position is valid, 0 otherwise
+; Sets the slot position directly.  Call between sprh_begin and sprh_end so
+; the old image is erased; this does not repaint the screen itself.
+; ---------------------------------------------------------------------------
+.proc sprh_setpos
+        sta     sprh_nx
+        sty     sprh_ny
+
+        lda     sprh_nx
+        cmp     #SPRH_XMIN
+        bcc     @bad
+
+        ; x <= 234 - 6*w
+        lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
+        clc
+        adc     sprh_tmp
+        sta     sprh_tmp
+        lda     #SPRH_XRIGHT
+        sec
+        sbc     sprh_tmp
+        cmp     sprh_nx
+        bcc     @bad
+
+        lda     sprh_ny
+        clc
+        adc     sprh_h,x
+        bcs     @bad            ; y wrapped past 255
+        cmp     #SPRH_ROWS+1
+        bcs     @bad
+
+        lda     sprh_nx
+        sta     sprh_x,x
+        lda     sprh_ny
+        sta     sprh_y,x
+        lda     #1
+        rts
+@bad:
+        lda     #0
+        rts
+.endproc
+
+; ---------------------------------------------------------------------------
 ; sprh_colour
 ;   in:  X = slot, A = ink 0..7
 ;   out: -
@@ -313,6 +385,8 @@ sprh_jumps:
 ; sprh_touch
 ;   in:  X = first slot, Y = second slot
 ;   out: A = 1 if the two rectangles overlap, 0 otherwise
+; The horizontal test uses the pixel position and 6*w width; the vertical
+; test uses rows.
 ; ---------------------------------------------------------------------------
 .proc sprh_touch
         stx     sprh_i
@@ -324,6 +398,11 @@ sprh_jumps:
         lda     sprh_y,x
         sta     sprh_ay
         lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
+        clc
+        adc     sprh_tmp
         sta     sprh_aw
         lda     sprh_h,x
         sta     sprh_ah
@@ -334,24 +413,51 @@ sprh_jumps:
         lda     sprh_y,x
         sta     sprh_by
         lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
+        clc
+        adc     sprh_tmp
         sta     sprh_bw
         lda     sprh_h,x
         sta     sprh_bh
 
-        lda     sprh_bx
-        clc
-        adc     sprh_bw
-        sta     sprh_tmp
+        ; aend = ax + aw, bend = bx + bw (16-bit).
         lda     sprh_ax
-        cmp     sprh_tmp
-        bcs     @no
-        lda     sprh_ax
+        sta     sprh_aend
+        lda     #0
+        sta     sprh_aend+1
+        lda     sprh_aw
         clc
-        adc     sprh_aw
-        sta     sprh_tmp
+        adc     sprh_aend
+        sta     sprh_aend
+        lda     sprh_aend+1
+        adc     #0
+        sta     sprh_aend+1
+
         lda     sprh_bx
-        cmp     sprh_tmp
+        sta     sprh_bend
+        lda     #0
+        sta     sprh_bend+1
+        lda     sprh_bw
+        clc
+        adc     sprh_bend
+        sta     sprh_bend
+        lda     sprh_bend+1
+        adc     #0
+        sta     sprh_bend+1
+
+        lda     sprh_ax
+        cmp     sprh_bend
+        lda     #0
+        sbc     sprh_bend+1
         bcs     @no
+        lda     sprh_bx
+        cmp     sprh_aend
+        lda     #0
+        sbc     sprh_aend+1
+        bcs     @no
+
         lda     sprh_by
         clc
         adc     sprh_bh
@@ -377,23 +483,41 @@ sprh_jumps:
 ; Internal helpers
 ; ---------------------------------------------------------------------------
 
-; X = slot -> sprh_undo = page-aligned table + slot*64.
+; X = slot -> sprh_undo = table + slot*72.
 .proc sprh_undo_ptr
         txa
-        and     #3
+        asl     a
+        sta     sprh_tmp
+        asl     a
+        asl     a
+        sta     sprh_p           ; 8 * slot
+        lda     sprh_tmp
         asl     a
         asl     a
         asl     a
         asl     a
-        asl     a
-        asl     a
-        sta     sprh_undo
-        txa
-        lsr     a
-        lsr     a
+        asl     a                ; 64 * slot
         clc
-        adc     #>sprh_undo_tab
+        adc     sprh_p
+        sta     sprh_undo
+        lda     #>sprh_undo_tab
+        adc     #0
         sta     sprh_undo+1
+        rts
+.endproc
+
+; A = pixel x -> sprh_col = x/6, sprh_phase = x%6.  Y is clobbered.
+.proc sprh_div6
+        ldy     #0
+@loop:
+        cmp     #6
+        bcc     @done
+        sbc     #6
+        iny
+        bne     @loop
+@done:
+        sta     sprh_phase
+        sty     sprh_col
         rts
 .endproc
 
@@ -429,9 +553,66 @@ sprh_jumps:
         rts
 .endproc
 
+; A = bitmap byte index -> A = byte shifted right by sprh_phase pixels.
+; Uses sprh_src, sprh_w, sprh_phase.  X and Y are clobbered.
+.proc sprh_shift_byte
+        sta     sprh_tmp
+        lda     #0
+        sta     sprh_lo
+        sta     sprh_hi
+        ldy     sprh_tmp
+        cpy     sprh_w
+        bcs     @nocur
+        lda     (sprh_src),y
+        sta     sprh_hi          ; current source byte
+@nocur:
+        cpy     #0
+        beq     @phase
+        dey
+        lda     (sprh_src),y
+        sta     sprh_lo          ; previous source byte
+@phase:
+        lda     sprh_phase
+        bne     @shift
+        lda     sprh_hi
+        jmp     @mask
+
+@shift:
+        sta     sprh_shcnt
+        lda     sprh_hi
+@left:
+        asl     a
+        dec     sprh_shcnt
+        bne     @left
+        and     #$3F
+        sta     sprh_acc
+
+        lda     #6
+        sec
+        sbc     sprh_phase
+        sta     sprh_shcnt
+        lda     sprh_lo
+@right:
+        lsr     a
+        dec     sprh_shcnt
+        bne     @right
+        ora     sprh_acc
+@mask:
+        and     #$3F
+        rts
+.endproc
+
 ; Erase slot X using its saved bytes.
 .proc sprh_erase_one
         jsr     sprh_undo_ptr
+        lda     sprh_x,x
+        jsr     sprh_div6
+        lda     sprh_w,x
+        sta     sprh_cnt
+        lda     sprh_phase
+        beq     @nophase
+        inc     sprh_cnt
+@nophase:
         lda     #0
         sta     sprh_r
 @row:
@@ -439,32 +620,37 @@ sprh_jumps:
         clc
         adc     sprh_r
         jsr     sprh_rowbase
-        lda     sprh_x,x
-        sec
-        sbc     #1
+        lda     sprh_p
         clc
-        adc     sprh_p
+        adc     sprh_col
         sta     sprh_dst
         lda     sprh_p+1
         adc     #0
         sta     sprh_dst+1
+        lda     sprh_dst
+        sec
+        sbc     #1
+        sta     sprh_dst
+        lda     sprh_dst+1
+        sbc     #0
+        sta     sprh_dst+1
 
-        lda     sprh_w,x
+        lda     sprh_cnt
         clc
         adc     #2
-        sta     sprh_ccnt
+        sta     sprh_tmp2
 
         ldy     #0
 @copy:
         lda     (sprh_undo),y
         sta     (sprh_dst),y
         iny
-        cpy     sprh_ccnt
+        cpy     sprh_tmp2
         bne     @copy
 
         lda     sprh_undo
         clc
-        adc     sprh_ccnt
+        adc     sprh_tmp2
         sta     sprh_undo
         lda     sprh_undo+1
         adc     #0
@@ -488,7 +674,14 @@ sprh_jumps:
         sta     sprh_src
         lda     sprh_shape_hi,x
         sta     sprh_src+1
-
+        lda     sprh_x,x
+        jsr     sprh_div6
+        lda     sprh_w,x
+        sta     sprh_cnt
+        lda     sprh_phase
+        beq     @nophase
+        inc     sprh_cnt
+@nophase:
         lda     #0
         sta     sprh_r
 @row:
@@ -496,48 +689,55 @@ sprh_jumps:
         clc
         adc     sprh_r
         jsr     sprh_rowbase
-        lda     sprh_x,x
-        sec
-        sbc     #1
+        lda     sprh_p
         clc
-        adc     sprh_p
+        adc     sprh_col
         sta     sprh_dst
         lda     sprh_p+1
         adc     #0
         sta     sprh_dst+1
 
-        lda     sprh_w,x
+        ; Save pointer = data pointer - 1 (the ink attribute cell).
+        lda     sprh_dst
+        sec
+        sbc     #1
+        sta     sprh_p
+        lda     sprh_dst+1
+        sbc     #0
+        sta     sprh_p+1
+
+        lda     sprh_cnt
         clc
         adc     #2
-        sta     sprh_ccnt
+        sta     sprh_tmp2
 
         ldy     #0
 @save:
-        lda     (sprh_dst),y
+        lda     (sprh_p),y
         sta     (sprh_undo),y
         iny
-        cpy     sprh_ccnt
+        cpy     sprh_tmp2
         bne     @save
 
-        ldy     #0
         lda     sprh_ink,x
-        sta     (sprh_dst),y
-
-        lda     sprh_w,x
-        sta     sprh_tmp
         ldy     #0
-@px:
-        cpy     sprh_tmp
-        beq     @bg
-        lda     (sprh_src),y
-        ora     #$40
-        iny
-        sta     (sprh_dst),y
-        jmp     @px
+        sta     (sprh_p),y
 
-@bg:
+        lda     #0
+        sta     sprh_i
+@px:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        ora     #$40
+        ldy     sprh_i
+        sta     (sprh_dst),y
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
+        bne     @px
+
         lda     sprh_bgink
-        iny
+        ldy     sprh_cnt
         sta     (sprh_dst),y
 
         lda     sprh_src
@@ -550,7 +750,7 @@ sprh_jumps:
 
         lda     sprh_undo
         clc
-        adc     sprh_ccnt
+        adc     sprh_tmp2
         sta     sprh_undo
         lda     sprh_undo+1
         adc     #0
@@ -559,30 +759,62 @@ sprh_jumps:
         inc     sprh_r
         lda     sprh_r
         cmp     sprh_h,x
-        bne     @row
-
+        beq     @done
+        jmp     @row
+@done:
         lda     sprh_flags,x
         ora     #SPRH_VIS
         sta     sprh_flags,x
         rts
 .endproc
 
-; Can slot X occupy (sprh_nx, sprh_ny)?  C=1 clear, C=0 blocked.
+; Can slot X occupy pixel x = sprh_nx, row sprh_ny?  C=1 clear.
 .proc sprh_check
         lda     sprh_nx
-        cmp     #1
-        bcc     @fail
+        cmp     #SPRH_XMIN
+        bcs     @xok
+        jmp     @fail
+@xok:
+
+        lda     sprh_w,x
+        asl     a
+        sta     sprh_tmp
+        asl     a
         clc
-        adc     sprh_w,x
-        cmp     #SPRH_COLS
-        bcs     @fail
+        adc     sprh_tmp
+        sta     sprh_tmp
+        lda     #SPRH_XRIGHT
+        sec
+        sbc     sprh_tmp
+        cmp     sprh_nx
+        bcs     @xok2
+        jmp     @fail
+@xok2:
 
         lda     sprh_ny
         clc
         adc     sprh_h,x
+        bcc     @nowrap
+        jmp     @fail            ; y wrapped past 255
+@nowrap:
         cmp     #SPRH_ROWS+1
-        bcs     @fail
+        bcc     @yok
+        jmp     @fail
+@yok:
 
+        lda     sprh_shape_lo,x
+        sta     sprh_src
+        lda     sprh_shape_hi,x
+        sta     sprh_src+1
+
+        lda     sprh_nx
+        jsr     sprh_div6
+        lda     sprh_w,x
+        sta     sprh_cnt
+        lda     sprh_phase
+        beq     @nophase
+        inc     sprh_cnt
+@nophase:
         lda     #0
         sta     sprh_r
 @row:
@@ -590,33 +822,77 @@ sprh_jumps:
         clc
         adc     sprh_r
         jsr     sprh_rowbase
-        lda     sprh_nx
+        lda     sprh_p
         clc
-        adc     sprh_p
-        sta     sprh_p
+        adc     sprh_col
+        sta     sprh_dst
         lda     sprh_p+1
         adc     #0
+        sta     sprh_dst+1
+
+        ; The ink cell on the left and the restore cell on the right are
+        ; overwritten by drawing, so a destination whose margins contain
+        ; solid background would destroy it.  Treat those cells as solid.
+        lda     sprh_dst
+        sec
+        sbc     #1
+        sta     sprh_p
+        lda     sprh_dst+1
+        sbc     #0
         sta     sprh_p+1
 
-        lda     sprh_w,x
-        sta     sprh_tmp
         ldy     #0
-@col:
         lda     (sprh_p),y
         and     #$60
-        beq     @clear
+        beq     @lmok
         lda     (sprh_p),y
         and     #$3F
+        beq     @lmok
+        jmp     @fail
+@lmok:
+        ldy     sprh_cnt
+        lda     (sprh_dst),y
+        and     #$60
+        beq     @rmok
+        lda     (sprh_dst),y
+        and     #$3F
+        beq     @rmok
+        jmp     @fail
+@rmok:
+
+        lda     #0
+        sta     sprh_i
+@col:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        sta     sprh_tmp2
+        ldy     sprh_i
+        lda     (sprh_dst),y
+        and     #$60
+        beq     @clear
+        and     #$3F
+        and     sprh_tmp2
         bne     @fail
 @clear:
-        iny
-        cpy     sprh_tmp
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
         bne     @col
+
+        lda     sprh_src
+        clc
+        adc     sprh_w,x
+        sta     sprh_src
+        lda     sprh_src+1
+        adc     #0
+        sta     sprh_src+1
 
         inc     sprh_r
         lda     sprh_r
         cmp     sprh_h,x
-        bne     @row
+        beq     @done
+        jmp     @row
+@done:
         sec
         rts
 @fail:
@@ -649,12 +925,20 @@ sprh_shape_hi:  .res SPRH_MAX
 sprh_i:         .byte 0
 sprh_j:         .byte 0
 sprh_r:         .byte 0
-sprh_ccnt:      .byte 0
+sprh_cnt:       .byte 0
 sprh_flags_tmp: .byte 0
 sprh_nx:        .byte 0
 sprh_ny:        .byte 0
 sprh_tmp:       .byte 0
+sprh_tmp2:      .byte 0
+sprh_phase:     .byte 0
+sprh_col:       .byte 0
+sprh_shcnt:     .byte 0
+sprh_acc:       .byte 0
+sprh_lo:        .byte 0
+sprh_hi:        .byte 0
 sprh_base:      .word 0
+
 sprh_ax:        .byte 0
 sprh_ay:        .byte 0
 sprh_aw:        .byte 0
@@ -663,7 +947,9 @@ sprh_bx:        .byte 0
 sprh_by:        .byte 0
 sprh_bw:        .byte 0
 sprh_bh:        .byte 0
+sprh_aend:      .word 0
+sprh_bend:      .word 0
 
 .segment "SPRHTAB"
 sprh_undo_tab:
-        .res    512
+        .res    576

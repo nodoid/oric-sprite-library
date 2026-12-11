@@ -15,15 +15,16 @@
 
 .include "sprlib.inc"
 
-.export spr_init, spr_new, spr_delete, spr_begin, spr_end
-.export spr_move, spr_move_dir, spr_colour, spr_touch, spr_glyph
+.export spr_init, spr_new, spr_load, spr_delete, spr_begin, spr_end
+.export spr_move, spr_move_dir, spr_setpos, spr_colour, spr_touch, spr_glyph
 .export spr_jumps, spr_bgink, spr_dx, spr_dy
 
 .segment "CODE"
 
 ; ---------------------------------------------------------------------------
 ; Jump table.  Offsets: init 0, new 3, delete 6, begin 9, end 12,
-; move 15, move_dir 18, colour 21, touch 24, glyph 27.
+; move 15, move_dir 18, colour 21, touch 24, glyph 27, load 30,
+; setpos 33.
 ; ---------------------------------------------------------------------------
 spr_jumps:
         jmp     spr_init        ; 0
@@ -36,6 +37,8 @@ spr_jumps:
         jmp     spr_colour      ; 21
         jmp     spr_touch       ; 24
         jmp     spr_glyph       ; 27
+        jmp     spr_load        ; 30
+        jmp     spr_setpos      ; 33
 
 ; ---------------------------------------------------------------------------
 ; spr_init
@@ -159,6 +162,107 @@ spr_jumps:
 @bad:
         lda     #$FF
         rts
+.endproc
+
+; ---------------------------------------------------------------------------
+; spr_load
+;   in:  X/Y = pointer to an editor text block (header, codes, glyphs)
+;   out: A = slot 0..7, or $FF if the block is invalid/full
+; Uploads the block's glyphs into the charset and registers the sprite.
+; The codes are read from the block, so a multi-sprite collection can give
+; each sprite its own run of printable codes.  The block must stay resident.
+; ---------------------------------------------------------------------------
+.proc spr_load
+        stx     spr_p
+        sty     spr_p+1
+
+        ldy     #2
+        lda     (spr_p),y       ; w
+        beq     @bad
+        cmp     #SPR_WMAX+1
+        bcs     @bad
+        sta     spr_ccnt
+        iny
+        lda     (spr_p),y       ; h
+        beq     @bad
+        cmp     #SPR_HMAX+1
+        bcs     @bad
+        sta     spr_tmp
+        jmp     @ok
+@bad:
+        lda     #$FF
+        rts
+@ok:
+
+        ; spr_i = w*h
+        lda     #0
+        sta     spr_i
+@mul:
+        lda     spr_i
+        clc
+        adc     spr_ccnt
+        sta     spr_i
+        dec     spr_tmp
+        bne     @mul
+
+        ; The block's first shape byte is the first screen code.
+        ldy     #5
+        lda     (spr_p),y
+        sta     spr_ccnt
+        cmp     #$20
+        bcc     @bad
+        clc
+        adc     spr_i
+        cmp     #$81            ; last code must be <= $7F
+        bcs     @bad
+
+        lda     #0
+        sta     spr_j
+@glyph:
+        lda     spr_j
+        cmp     spr_i
+        bcs     @new
+
+        ; spr_src = block + 5 + w*h + cell*8
+        lda     spr_p
+        clc
+        adc     #5
+        sta     spr_src
+        lda     spr_p+1
+        adc     #0
+        sta     spr_src+1
+
+        lda     spr_src
+        clc
+        adc     spr_i
+        sta     spr_src
+        lda     spr_src+1
+        adc     #0
+        sta     spr_src+1
+
+        lda     spr_j
+        asl     a
+        asl     a
+        asl     a
+        clc
+        adc     spr_src
+        sta     spr_src
+        lda     spr_src+1
+        adc     #0
+        sta     spr_src+1
+
+        lda     spr_ccnt
+        clc
+        adc     spr_j
+        ldx     spr_src
+        ldy     spr_src+1
+        jsr     spr_glyph
+        inc     spr_j
+        bne     @glyph
+@new:
+        ldx     spr_p
+        ldy     spr_p+1
+        jmp     spr_new
 .endproc
 
 ; ---------------------------------------------------------------------------
@@ -290,6 +394,44 @@ spr_jumps:
         pla
         tax
         jmp     spr_move
+.endproc
+
+; ---------------------------------------------------------------------------
+; spr_setpos
+;   in:  X = slot, A = x, Y = y
+;   out: A = 1 if the position is valid, 0 otherwise
+; Sets the slot position directly.  Call between spr_begin and spr_end so
+; the old image is erased; this does not repaint the screen itself.
+; ---------------------------------------------------------------------------
+.proc spr_setpos
+        sta     spr_nx
+        sty     spr_ny
+
+        lda     spr_nx
+        cmp     #1
+        bcc     @bad
+        clc
+        adc     spr_w,x
+        bcs     @bad            ; x wrapped past 255
+        cmp     #SPR_COLS
+        bcs     @bad
+
+        lda     spr_ny
+        clc
+        adc     spr_h,x
+        bcs     @bad            ; y wrapped past 255
+        cmp     #SPR_ROWS+1
+        bcs     @bad
+
+        lda     spr_nx
+        sta     spr_x,x
+        lda     spr_ny
+        sta     spr_y,x
+        lda     #1
+        rts
+@bad:
+        lda     #0
+        rts
 .endproc
 
 ; ---------------------------------------------------------------------------
@@ -580,6 +722,7 @@ spr_jumps:
         lda     spr_ny
         clc
         adc     spr_h,x
+        bcs     @fail            ; y wrapped past 255
         cmp     #SPR_ROWS+1
         bcs     @fail
 

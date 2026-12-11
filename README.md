@@ -6,14 +6,15 @@ Telestrat/Stratos**, with two independent backends:
 - **Text mode** — 1–4 by 1–4 character-cell sprites, one ink per sprite,
   eight-direction movement and rectangle collision.
 - **HIRES mode** — 1–6 by 1–8 byte sprites (up to 36 by 8 pixels,
-  horizontal position in 6-pixel steps), per-sprite ink and the same
+  positioned to the pixel horizontally), per-sprite ink and the same
   movement and collision API.
 
 Both are written in 6502 assembly for ca65 and use no ROM routines.  The
-text library occupies **1335 bytes** (940 bytes of code, 56 bytes of row
+text library occupies **1554 bytes** (1159 bytes of code, 56 bytes of row
 tables, 83 bytes of state and a 256-byte page-aligned undo buffer) plus
-8 bytes of zero page.  The optional HIRES module occupies **1626 bytes**
-and 8 further zero-page bytes.
+8 bytes of zero page.  The optional HIRES module occupies **2117 bytes**
+(1445 bytes of code and direction tables, 96 bytes of state and a 576-byte
+page-aligned undo buffer) and 8 further zero-page bytes.
 
 ```
   screen $BB80, 40 x 28 characters, 6 x 8 pixels per character
@@ -28,14 +29,19 @@ and 8 further zero-page bytes.
 
 - Up to **8 sprites**, each 1–4 cells wide and 1–4 cells high.
 - Optional HIRES backend: up to **8 pixel sprites**, each 1–6 bytes wide
-  (6–36 pixels) and 1–8 pixel rows high, with per-sprite ink and bitmap
-  background collision.
+  (6–36 pixels) and 1–8 pixel rows high, with one-pixel horizontal
+  positioning, per-sprite ink and bitmap background collision.
 - Sprite graphics are ordinary Oric character codes, so a sprite can be
   built from the ROM font or from custom 6x8 glyphs uploaded with
   `spr_glyph`.
+- One-call import of sprite-editor collections: `sprh_load` registers a
+  HIRES record, and `spr_load` uploads a text record's glyphs before
+  registering it.
 - One ink colour per sprite (`spr_colour`).
 - Eight-way movement (`spr_move_dir`) with signed X/Y movement
   (`spr_move`), background blocking and sliding along walls.
+- Direct position changes (`spr_setpos` / `sprh_setpos`) with the same
+  bounds checks as sprite creation.
 - Rectangle collision detection between any two sprites (`spr_touch`).
 - Save-under/restore drawing: sprites overlap correctly, and the
   background is restored when they move.
@@ -49,6 +55,10 @@ Requirements: [cc65](https://cc65.github.io/) (`ca65`, `ld65`) and Python 3.
 make
 ```
 
+`bas2tap` is only needed to rebuild the one-tape chain and game loaders;
+the release tapes in `bin/` are ready to use.  Use
+`make BAS2TAP=/path/to/bas2tap chain` to rebuild them.
+
 This produces:
 
 | File | Purpose |
@@ -57,8 +67,19 @@ This produces:
 | `bin/sprdemo.bin` | Raw text-mode binary, load at `$0500` |
 | `bin/sprhires.tap` | Autostarting HIRES demo tape for Oric-1/Atmos |
 | `bin/sprhires.bin` | Raw HIRES binary, load at `$0500` |
+| `bin/sprswitch.tap` | Autostarting text/HIRES mode-switch demo tape |
+| `bin/sprswitch.bin` | Raw mode-switch binary, load at `$0500` |
+| `bin/sprimport.tap` | Import demo: sample HIRES collection then viewer |
+| `bin/sprimport_text.tap` | Import demo with a sample text collection |
+| `bin/sprimport.bin` | Raw import-demo binary, load at `$0500` |
+| `bin/sprchain.tap` | One-tape chain loader + HIRES sample + viewer |
+| `bin/sprchain_text.tap` | One-tape chain loader + text sample + viewer |
+| `bin/sprgame.tap` | One-tape chain loader + HIRES sample + game |
+| `bin/sprgame_text.tap` | One-tape chain loader + text sample + game |
+| `bin/sprgame.bin` | Raw game binary, load at `$0500` with a collection at `$9C00` |
 | `build/sprdemo.map` | Text demo linker map (addresses and sizes) |
 | `build/sprhires.map` | HIRES demo linker map |
+| `build/sprswitch.map` | Mode-switch demo linker map |
 
 To run the tape in Oricutron:
 
@@ -78,10 +99,17 @@ The HIRES demo runs the same way:
 oricutron -m atmos -t bin/sprhires.tap --turbotape on
 ```
 
+The mode-switch demo alternates between the text and HIRES backends:
+
+```sh
+oricutron -m atmos -t bin/sprswitch.tap --turbotape on
+```
+
 On a real Oric-1/Atmos, `CLOAD""` loads either tape and the machine-code
 header starts it automatically.  The Telestrat has no cassette BASIC, so
 load `bin/sprdemo.bin` or `bin/sprhires.bin` at `$0500` with your
-disk/ROM loader and jump to `$0500`.
+disk/ROM loader and jump to `$0500` (use `bin/sprswitch.bin` for the
+mode-switch demo).
 
 ### Demo controls
 
@@ -92,6 +120,74 @@ disk/ROM loader and jump to `$0500`.
 
 The HIRES demo uses the same keys and border, but draws pixel sprites and
 has no text display; a hit is shown by the alien's colour change.
+
+The mode-switch demo has no controls: it alternates between the text and
+HIRES scenes about every 120 animation steps.  It saves the text charset
+before entering HIRES and restores it on the way back.
+
+The import demo displays a collection saved by the sprite designer.  The
+tape holds two files: the sample collection at `$9C00`, then the viewer.
+Load both with `CLOAD""` twice, or load your own designer file first and
+then `CLOAD""` the viewer from `bin/sprimport.tap`.  The viewer reads the
+collection header, picks the text or HIRES backend, registers every record
+with `spr_load`/`sprh_load` and bounces the sprites around the screen.
+
+```sh
+oricutron -m atmos -t bin/sprimport.tap --turbotape on
+```
+
+### One-tape chain loader
+
+`bin/sprchain.tap` and `bin/sprchain_text.tap` put a small BASIC loader at
+the front of the tape.  The loader runs `CLOAD""` twice: the first call
+loads the sample collection at `$9C00`, the second loads the viewer at
+`$0500` and its autorun starts it.  A single `CLOAD""` therefore runs the
+whole demonstration:
+
+```sh
+oricutron -m atmos -t bin/sprchain.tap --turbotape on
+```
+
+The loader source is `src/chain.bas`.  It can front any collection and
+program pair, and the same pattern works for your own saves.  Building the
+chain tapes needs OSDK `bas2tap`:
+
+```sh
+make BAS2TAP=/path/to/bas2tap chain
+```
+
+### Example game
+
+`bin/sprgame.tap` (HIRES sample) and `bin/sprgame_text.tap` (text sample)
+chain the loader, a four-sprite game collection and the game itself.  Run
+with one `CLOAD""`:
+
+```sh
+oricutron -m atmos -t bin/sprgame.tap --turbotape on
+```
+
+Record 0 is the player and every later record is a collectible.  Move with
+the arrow keys; touching an item moves it to a new spawn point with
+`spr_setpos` and scores a point.  After every item has been touched once,
+the round resets by repositioning the sprites (the collection is not
+reloaded) and the best score is kept.  Text mode shows `SCORE` followed by
+one star per point on the top row; HIRES mode draws the current score in
+columns 0–2 and the best score in columns 4–6 of the top-left bitmap HUD.
+To play with your own collection, load it first and then load
+`bin/sprgame.bin` at `$0500`, or rebuild the game tape with your file in
+place of the sample.
+
+## Designing sprites
+
+The separate [sprite-editor](sprite-editor/README.md) project is a BASIC
+pixel designer for the Oric-1 and Atmos.  It edits low-res text glyphs and
+HIRES bitmaps on a scrolling canvas with a cell grid, and saves a
+collection of up to six sprites in the definition format used by
+`spr_new` and `sprh_new`:
+
+```sh
+oricutron -m atmos -t sprite-editor/bin/spredit.tap --turbotape on
+```
 
 ## Using the library
 
@@ -153,9 +249,11 @@ SEGMENTS {
 
 The HIRES API mirrors the text one with `sprh_` names (`sprh_init`,
 `sprh_new`, `sprh_begin`, `sprh_end`, `sprh_move`, `sprh_move_dir`,
-`sprh_colour`, `sprh_touch`).  `x` is a byte column (1..39-w), so the
-horizontal step is 6 pixels; `y` is a pixel row (0..199-h).  Each bitmap
-byte holds six pixels in bits 0–5, with bit 0 leftmost:
+`sprh_colour`, `sprh_touch`).  `x` is a pixel column in `6..234-6*w`, so
+sprites move in one-pixel steps; `y` is a pixel row (0..199-h).  Each
+bitmap byte holds six pixels in bits 0–5, with bit 0 leftmost.  The
+drawing code shifts the bitmap by `x MOD 6`, so a byte's pixels can span
+neighbouring screen bytes:
 
 ```asm
 .include "sprhires.inc"
@@ -180,7 +278,7 @@ loop:
         jmp loop
 
 ship_def:
-        .byte 10, 100, 3, 2, 6     ; x, y, w, h, ink
+        .byte 108, 100, 3, 2, 6    ; x, y, w, h, ink
         .byte $00, $07, $00
         .byte $3F, $3F, $3F
 ```
@@ -197,21 +295,24 @@ semantics and limitations.
 
 | Item | Size |
 | --- | --- |
-| Text code (including jump table) | 940 bytes |
+| Text code (including jump table) | 1159 bytes |
 | Text row address tables | 56 bytes |
 | Text slot state | 83 bytes |
 | Text undo buffer (`SPRTAB`, page aligned) | 256 bytes |
-| **Text total** | **1335 bytes** |
+| **Text total** | **1554 bytes** |
 | Text zero page (`$F0`–`$F7`) | 8 bytes |
-| HIRES code (including jump table) | 956 bytes |
-| HIRES direction tables | 56 bytes |
-| HIRES slot state | 102 bytes |
-| HIRES undo buffer (`SPRHTAB`, page aligned) | 512 bytes |
-| **HIRES total** | **1626 bytes** |
+| HIRES code and direction tables (including jump table) | 1445 bytes |
+| HIRES slot state | 96 bytes |
+| HIRES undo buffer (`SPRHTAB`, page aligned) | 576 bytes |
+| **HIRES total** | **2117 bytes** |
 | HIRES zero page (`$E8`–`$EF`) | 8 bytes |
 
-Both demo binaries are 2560 bytes (`$0500`–`$0EFF`).  The text tape is
-2582 bytes and the HIRES tape is 2583 bytes.
+The text demo binary is 2560 bytes, the HIRES demo is 2880 bytes, the
+mode-switch demo is 5440 bytes, the import demo is 4160 bytes and the game
+is 5184 bytes.  The import tapes are 5110 bytes, the chain tapes 5249 bytes
+and the game tapes 6272 bytes.  The mode-switch, import and game binaries
+are larger because they link both backends; the mode-switch demo also
+keeps a 768-byte copy of the text charset.
 
 ## Machine support and testing
 
@@ -224,9 +325,29 @@ Verified with **Oricutron** on:
 
 | Machine | Load | Verified |
 | --- | --- | --- |
-| Atmos | `bin/sprdemo.tap`, `bin/sprhires.tap` autostart | Text and HIRES display, colours, four-way and diagonal movement, collisions, border blocking, sprite restore |
-| Oric-1 | `bin/sprdemo.tap`, `bin/sprhires.tap` autostart | Text and HIRES display, colours, movement, collisions |
-| Telestrat/Stratos | `bin/sprdemo.bin`, `bin/sprhires.bin` at `$0500` via Telemon | Text and HIRES display, colours, movement, collisions |
+| Atmos | `sprdemo.tap`, `sprhires.tap`, `sprswitch.tap` autostart | Text and HIRES display, colours, four-way and diagonal movement, collisions, border blocking, sprite restore, pixel positions and mode switching |
+| Oric-1 | `sprdemo.tap`, `sprhires.tap`, `sprswitch.tap` autostart | Text and HIRES display, colours, movement, collisions and mode switching |
+| Telestrat/Stratos | the raw `.bin` files at `$0500` via Telemon | Text and HIRES display, colours, movement, collisions and mode switching |
+
+The import routines and demo were verified in py65 against the linked
+binaries: text records uploaded their glyphs under separate code runs, a
+HIRES record was accepted and an oversized one rejected, and the demo drew
+both sample collections.  The game was verified in py65 for both modes:
+it loaded the records, drew the player and items, respawned a collected
+item with `spr_setpos`, banked the best score and reset a completed round
+without reloading the collection.  The import tapes were checked to contain the
+sample collection at `$9C00` followed by the autorun viewer at `$0500`;
+the chain tapes were checked to hold the BASIC loader, the collection and
+the autorun program in that order.
+
+The four one-tape chain/game tapes were then run end-to-end in Oricutron:
+a single `CLOAD` loaded the BASIC loader, which loaded the collection at
+`$9C00` and then the autorun viewer or game at `$0500`.  That run exposed a
+top-edge wrap where moving up from `y=0` produced `y=255`; both backends
+now reject the wrapped coordinate, and py65 regression checks cover the
+top edge.  A final run held the right arrow from boot: the HIRES player
+reached the right boundary (`x=216`), collisions raised the best score to
+3, and the HUD showed the reset current score with best `003`.
 
 Oricutron was built from its WIP source and driven with a local screen-dump
 and key-injection hook.  The hooks are test scaffolding only; the demo and
@@ -245,18 +366,25 @@ src/demo.s       interactive text-mode demo
 src/sprhires.inc HIRES constants and zero-page declarations
 src/sprhires.s   HIRES library implementation and jump table
 src/demo_hires.s interactive HIRES demo
+src/demo_switch.s automatic text/HIRES mode-switch demo
+src/demo_import.s editor-collection import and animation demo
+src/game.s       example game using a designer collection
+src/chain.bas    BASIC two-file chain loader for the one-tape demos
 src/oric.cfg     ld65 configuration (code at $0500, page-aligned undo)
 tools/mktap.py   Oric machine-code tape builder
-Makefile         build both tapes and raw binaries
+tools/mksample.py sample collections for the import and game tapes
+Makefile         build all tapes and raw binaries
 bin/             release demo binaries
 docs/API.md      complete developer interface
+sprite-editor/   BASIC pixel designer and binary format (separate project)
 ```
 
 ## Limitations
 
 - The text backend has 40 x 28 character cells, 6 x 8 pixels per cell,
-  and no sub-cell positioning.  The HIRES backend has 6-pixel horizontal
-  granularity (byte columns) and 1-pixel vertical granularity.
+  and no sub-cell positioning.  The HIRES backend positions sprites to
+  the pixel horizontally and vertically, but its ink/background attribute
+  margins still occupy whole six-pixel cells.
 - Each sprite is one colour per frame; the paper colour is not changed.
 - HIRES attribute cells at `x-1` and `x+w` always occupy six visible
   pixels, so a sprite beside a wall blanks the wall cell in its margin.

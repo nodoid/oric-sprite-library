@@ -317,12 +317,14 @@ no_update:
         lda     keys
         and     #4
         beq     @nr
-        dec     sprh_dx
+        lda     #$FE            ; two pixels left
+        sta     sprh_dx
 @nr:
         lda     keys
         and     #8
         beq     @nl
-        inc     sprh_dx
+        lda     #2              ; two pixels right
+        sta     sprh_dx
 @nl:
         lda     keys
         and     #1
@@ -458,24 +460,24 @@ no_update:
 .segment "RODATA"
 
 def_player:
-        .byte 18, 150, 3, 5, 6
+        .byte 108, 150, 3, 5, 6
         .byte $00, $07, $00
         .byte $00, $1F, $00
         .byte $3F, $3F, $3F
         .byte $0F, $3F, $0F
         .byte $03, $0F, $03
 def_enemy:
-        .byte 30, 150, 2, 3, 2
+        .byte 180, 150, 2, 3, 2
         .byte $0F, $3C
         .byte $3F, $3F
         .byte $33, $33
 def_enemy2:
-        .byte  6,  40, 2, 3, 5
+        .byte  36,  40, 2, 3, 5
         .byte $0F, $3C
         .byte $3F, $3F
         .byte $33, $33
 def_enemy3:
-        .byte 18,  90, 3, 3, 3
+        .byte 108,  90, 3, 3, 3
         .byte $0C, $3F, $30
         .byte $3F, $3F, $3F
         .byte $30, $3F, $0C
@@ -487,7 +489,7 @@ keys:           .byte 0
 tick:           .byte 3
 hits:           .byte 0
 h_flags:        .byte 0
-en_dx:          .byte $FF, 1, 1
+en_dx:          .byte $FE, 3, 2
 en_dy:          .byte 0, 1, $FF
 en_ink:         .byte 2, 5, 3
 en_cool:        .byte 0, 0, 0
