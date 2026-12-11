@@ -12,9 +12,9 @@ Telestrat/Stratos**, with two independent backends:
 Both are written in 6502 assembly for ca65 and use no ROM routines.  The
 text library occupies **1562 bytes** (1167 bytes of code, 56 bytes of row
 tables, 83 bytes of state and a 256-byte page-aligned undo buffer) plus
-8 bytes of zero page.  The optional HIRES module occupies **4824 bytes**
-(3305 bytes of code and direction tables, 367 bytes of state and a
-1152-byte page-aligned undo and image buffer) and 8 further zero-page
+8 bytes of zero page.  The optional HIRES module occupies **4764 bytes**
+(3373 bytes of code and direction tables, 367 bytes of state and a
+1024-byte page-aligned undo and image buffer) and 8 further zero-page
 bytes.
 
 ```
@@ -64,14 +64,14 @@ make
 
 This assembles and links every demo and game into the raw binaries in
 `bin/` and the linker maps in `build/`.  The `.tap` cassette images are
-built by the helper scripts in `tools/` (plus `bas2tap` for the one-tape
-chain loaders); those scripts are not part of the repository, so a
-fresh clone builds binaries only.  The release tapes committed in `bin/`
-are ready to use as they are.
+built by the helper scripts in `tools/`; those scripts are not part of
+the repository, so a fresh clone builds binaries only.  The release tapes
+committed in `bin/` are ready to use as they are.
 
-With the helper scripts present, `make` also rebuilds every tape, and
-`make BAS2TAP=/path/to/bas2tap chain` rebuilds the one-tape chain and
-game loaders.
+With the helper scripts present, `make` also rebuilds every tape.  The
+one-tape chain loaders use `tools/mkbas.py` when OSDK `bas2tap` is not
+installed, so `make chain` works either way; `make
+BAS2TAP=/path/to/bas2tap chain` uses `bas2tap` when you have it.
 
 This produces:
 
@@ -100,6 +100,8 @@ This produces:
 | `bin/sprcdemoh.bin` | Raw HIRES C example binary, load at `$0500` |
 | `bin/sprcross.tap` | HIRES crossing example tape, autorun at `$0500` |
 | `bin/sprcross.bin` | Raw crossing example binary, load at `$0500` |
+| `bin/sprlow.tap` | HIRES low-screen example tape, autorun at `$0500` |
+| `bin/sprlow.bin` | Raw low-screen example binary, load at `$0500` |
 | `build/sprdemo.map` | Text demo linker map (addresses and sizes) |
 | `build/sprhires.map` | HIRES demo linker map |
 | `build/sprswitch.map` | Mode-switch demo linker map |
@@ -172,8 +174,9 @@ oricutron -m atmos -t bin/sprchain.tap --turbotape on
 ```
 
 The loader source is `src/chain.bas`.  It can front any collection and
-program pair, and the same pattern works for your own saves.  Building the
-chain tapes needs OSDK `bas2tap`:
+program pair, and the same pattern works for your own saves.  `make chain`
+builds the tapes with `tools/mkbas.py`; if OSDK `bas2tap` is installed it
+is used instead:
 
 ```sh
 make BAS2TAP=/path/to/bas2tap chain
@@ -317,15 +320,15 @@ bytes the sprite already covers skips the check altogether.  The HIRES C
 demo uses it.  The `sprh_begin`/`sprh_end` pair is still available when a
 whole frame should be erased and redrawn together.
 
-On a 1 MHz Oric, drawing two 36x8 sprites takes about 22,500 cycles
-(~23 ms) and erasing them about 6,600 cycles; the six-phase pixel shift is
-unrolled.  A composite move of one sprite costs about 17,400 cycles when
-it stays in the bytes the sprite already covers and about 33,200 when it
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 22,100 cycles
+(~22 ms) and erasing them about 6,600 cycles; the six-phase pixel shift is
+unrolled.  A composite move of one sprite costs about 17,200 cycles when
+it stays in the bytes the sprite already covers and about 33,900 when it
 crosses into new ones.  The draw keeps each sprite's shifted image in a
 per-slot cache, so the check masks the old image row by row without
 re-shifting it, and a sprite with a sparse first row does not block
 itself.  A crossing move is therefore cheaper than erasing and redrawing
-the whole frame (about 35,200), and it never leaves the sprite blank.
+the whole frame (about 34,900), and it never leaves the sprite blank.
 
 ### Calling from BASIC
 
@@ -375,10 +378,13 @@ void main(void)
 
 `make` builds `src/demo_c.c` into `bin/sprcdemo.bin` and
 `bin/sprcdemo.tap`, `src/demo_c_hires.c` into `bin/sprcdemoh.bin` and
-`bin/sprcdemoh.tap`, and `src/demo_c_cross.c` into `bin/sprcross.bin` and
-`bin/sprcross.tap`.  The crossing example runs two arrows toward each
+`bin/sprcdemoh.tap`, `src/demo_c_cross.c` into `bin/sprcross.bin` and
+`bin/sprcross.tap`, and `src/demo_c_low.c` into `bin/sprlow.bin` and
+`bin/sprlow.tap`.  The crossing example runs two arrows toward each
 other on adjacent rows with `sprh_move_solid`, so they pass without a
-trail and neither is ever blank.  See
+trail and neither is ever blank.  The low-screen example keeps two
+sprites in rows 128-199 and bounces them vertically, covering the Y
+clamp above row 127.  See
 [docs/API.md](docs/API.md#calling-from-c) for the contracts and the
 linker requirements.
 
@@ -454,18 +460,19 @@ and hold Return for a few frames.
 | BASIC bridge (jump table, parameter block, wrappers) | 247 bytes |
 | **BASIC module at `$9800` (text library + bridge, padded to 2K)** | **2048 bytes** |
 | Text zero page (`$F0`–`$F7`) | 8 bytes |
-| HIRES code and direction tables (including jump table) | 3305 bytes |
+| HIRES code and direction tables (including jump table) | 3373 bytes |
 | HIRES slot state | 367 bytes |
-| HIRES undo and image buffers (`SPRHTAB`, page aligned) | 1152 bytes |
-| **HIRES total** | **4824 bytes** |
+| HIRES undo and image buffers (`SPRHTAB`, page aligned) | 1024 bytes |
+| **HIRES total** | **4764 bytes** |
 | HIRES zero page (`$E8`–`$EF`) | 8 bytes |
 
-The text demo binary is 2816 bytes, the HIRES demo is 5760 bytes, the
-mode-switch demo is 8064 bytes, the import demo is 6784 bytes and the game
-is 7808 bytes.  The import tapes are 7734 bytes, the chain tapes 5249 bytes
-and the game tapes 6272 bytes.  The mode-switch, import and game binaries
-are larger because they link both backends; the mode-switch demo also
-keeps a 768-byte copy of the text charset.
+The text demo binary is 2816 bytes, the HIRES demo is 5888 bytes, the
+mode-switch demo is 8192 bytes, the import demo is 6912 bytes, the game
+is 7936 bytes and the low-screen demo is 5888 bytes.  The import tapes are
+7862 bytes, the chain tapes 8001 bytes and the game tapes 9024 bytes.  The
+mode-switch, import and game binaries are larger because they link both
+backends; the mode-switch demo also keeps a 768-byte copy of the text
+charset.
 
 ## Machine support and testing
 

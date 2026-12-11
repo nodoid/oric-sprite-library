@@ -4,6 +4,7 @@ CL65    ?= cl65
 PYTHON  ?= python3
 BAS2TAP ?= bas2tap
 BAS2TAP_FOUND := $(shell command -v $(BAS2TAP) 2>/dev/null)
+MKBAS   = $(PYTHON) tools/mkbas.py
 
 BIN     = bin/sprdemo.tap
 RELBIN  = bin/sprdemo.bin
@@ -50,6 +51,8 @@ HCDEMO  = bin/sprcdemoh.bin
 HCTAP   = bin/sprcdemoh.tap
 CRBIN   = bin/sprcross.bin
 CRTAP   = bin/sprcross.tap
+LWBIN   = bin/sprlow.bin
+LWTAP   = bin/sprlow.tap
 BASDEMO = bin/sprbasic_demo.tap
 
 # Tape images are built by the helper scripts in tools/, which are not part of
@@ -62,16 +65,17 @@ TAPES =
 CHAIN_TAPES =
 $(info tools/ not found: building raw binaries only, prebuilt tapes are in bin/)
 else
-TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP) $(HCTAP) $(CRTAP)
+TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP) $(HCTAP) $(CRTAP) $(LWTAP)
+CHAIN_TAPES = $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN)
 ifeq ($(BAS2TAP_FOUND),)
-CHAIN_TAPES =
+$(info bas2tap not found: chain tapes use tools/mkbas.py, BASIC demo tape skipped)
 else
-CHAIN_TAPES = $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN) $(BASDEMO)
+CHAIN_TAPES += $(BASDEMO)
 endif
 endif
 
 all: $(RELBIN) $(HRELBIN) $(SRELBIN) $(IRELBIN) $(GRELBIN) \
-     $(BCBREL) $(CBIN) $(HCDEMO) $(CRBIN) build/sprhires_c.o build/sprhb.o \
+     $(BCBREL) $(CBIN) $(HCDEMO) $(CRBIN) $(LWBIN) build/sprhires_c.o build/sprhb.o \
      build/sprlib_osdk.o $(TAPES) $(CHAIN_TAPES)
 
 build:
@@ -171,9 +175,13 @@ build/game_data_text.tap: $(GTSAMPLE) tools/mktap.py
 build/game_code.tap: $(GRAW) tools/mktap.py
 	$(PYTHON) tools/mktap.py $(GRAW) $@ 0x0500 SPRGAME
 
-$(CHAINLOAD): src/chain.bas
+$(CHAINLOAD): src/chain.bas tools/mkbas.py
 	@mkdir -p build
+ifeq ($(BAS2TAP_FOUND),)
+	$(MKBAS) $< $@ chain
+else
 	$(BAS2TAP) -b2t1 $< $@
+endif
 
 $(CHBIN): $(CHAINLOAD) build/sprdata.tap build/sprimport_code.tap
 	@mkdir -p bin
@@ -257,6 +265,18 @@ $(CRTAP): $(CRBIN) tools/mktap.py
 	@mkdir -p bin
 	$(PYTHON) tools/mktap.py $(CRBIN) $@ 0x0500 SPRCROSS
 
+build/demo_c_low.o: src/demo_c_low.c src/sprhires.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+$(LWBIN): build/demo_c_low.o build/sprhires.o build/sprhb.o build/sprhires_c.o src/oric_c.cfg
+	@mkdir -p bin
+	$(CL65) -t atmos -O -C src/oric_c.cfg -m build/sprlow.map -o build/sprlow.bin build/demo_c_low.o build/sprhires.o build/sprhb.o build/sprhires_c.o
+	cp build/sprlow.bin $@
+
+$(LWTAP): $(LWBIN) tools/mktap.py
+	@mkdir -p bin
+	$(PYTHON) tools/mktap.py $(LWBIN) $@ 0x0500 SPRLOW
+
 # OSDK C binding: ordinary C, no assembly or linker segments.
 build/sprlib_osdk.o: src/sprlib_osdk.c src/sprlib_osdk.h | build
 	$(CL65) -t atmos -O -I src -c -o $@ $<
@@ -278,7 +298,7 @@ distclean: clean
 	rm -f $(BIN) $(RELBIN) $(HBIN) $(HRELBIN) $(SBIN) $(SRELBIN) \
 	$(IBIN) $(ITBIN) $(IRELBIN) $(GBIN) $(GTBIN) $(GRELBIN) \
 	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(HCDEMO) $(HCTAP) \
-	$(CRBIN) $(CRTAP) $(BASDEMO)
+	$(CRBIN) $(CRTAP) $(LWBIN) $(LWTAP) $(BASDEMO)
 
 test: all
 	python3 tests/test_hires_composite.py

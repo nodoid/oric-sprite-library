@@ -517,22 +517,59 @@ sprh_jumps:
         jmp     @checks_done
 @docheck:
 
-        ; The draw saved the old image's own bytes for every row when it
-        ; painted the sprite.  Copy them out so the destination check can
-        ; mask them row by row: the sprite does not block itself, while
-        ; other sprites drawn over the old rectangle still do.
+        ; Rebuild the old image's own bytes for every row from the cache
+        ; the draw saved.  The destination check masks them row by row:
+        ; the sprite does not block itself, while other sprites drawn over
+        ; the old rectangle still do.
         jsr     sprh_undo_ptr
-        lda     sprh_imgbase
+        lda     #0
+        sta     sprh_r
+@oldrow:
+        ; oldrows row pointer = sprh_oldrows + r*9
+        lda     sprh_r
+        asl     a
+        asl     a
+        asl     a
+        clc
+        adc     sprh_r
+        clc
+        adc     #<sprh_oldrows
         sta     sprh_p
-        lda     sprh_imgbase+1
+        lda     #>sprh_oldrows
+        adc     #0
         sta     sprh_p+1
+        lda     sprh_ink,x
         ldy     #0
-@copyimg:
-        lda     (sprh_p),y
-        sta     sprh_oldrows,y
+        sta     (sprh_p),y
+
+        ; cache row pointer = sprh_imgbase + r*7
+        lda     sprh_r
+        asl     a
+        asl     a
+        asl     a
+        sec
+        sbc     sprh_r
+        clc
+        adc     sprh_imgbase
+        sta     sprh_src
+        lda     sprh_imgbase+1
+        adc     #0
+        sta     sprh_src+1
+
+        ldy     #0
+@oldbyte:
+        lda     (sprh_src),y
         iny
-        cpy     #SPRH_UNDOSIZE
-        bne     @copyimg
+        sta     (sprh_p),y
+        cpy     sprh_oldcnt
+        bne     @oldbyte
+        lda     sprh_bgink
+        iny
+        sta     (sprh_p),y
+        inc     sprh_r
+        lda     sprh_r
+        cmp     sprh_h,x
+        bne     @oldrow
 
         ; Check the destination against the background, masking out the
         ; sprite's own old ink so it does not block itself.
@@ -1149,7 +1186,7 @@ sprh_jumps:
 ; ---------------------------------------------------------------------------
 
 ; X = slot -> sprh_undo = undo table + slot*72,
-;              sprh_imgbase = image table + slot*72.
+;              sprh_imgbase = image table + slot*56.
 .proc sprh_undo_ptr
         txa
         asl     a
@@ -1167,25 +1204,36 @@ sprh_jumps:
         lda     #0
         rol     a
         sta     sprh_tmp        ; high byte of 64 * slot
+
+        ; 72 * slot = 64 * slot + 8 * slot
         lda     sprh_tmp2
         clc
-        adc     sprh_p          ; + 8 * slot
-        sta     sprh_tmp2       ; low byte of 72 * slot
+        adc     sprh_p
+        sta     sprh_undo
         lda     sprh_tmp
         adc     #0
-        sta     sprh_tmp        ; high byte of 72 * slot
-        lda     sprh_tmp2
+        sta     sprh_undo+1
+        lda     sprh_undo
         clc
         adc     #<sprh_undo_tab
         sta     sprh_undo
-        lda     sprh_tmp
+        lda     sprh_undo+1
         adc     #>sprh_undo_tab
         sta     sprh_undo+1
+
+        ; 56 * slot = 64 * slot - 8 * slot
         lda     sprh_tmp2
+        sec
+        sbc     sprh_p
+        sta     sprh_imgbase
+        lda     sprh_tmp
+        sbc     #0
+        sta     sprh_imgbase+1
+        lda     sprh_imgbase
         clc
         adc     #<sprh_img_tab
         sta     sprh_imgbase
-        lda     sprh_tmp
+        lda     sprh_imgbase+1
         adc     #>sprh_img_tab
         sta     sprh_imgbase+1
         rts
@@ -1474,22 +1522,12 @@ sprh_shift5:
         ldy     #0
         sta     (sprh_p),y
 
-        ; Point sprh_p at this row's image cache.
-        lda     sprh_r
-        asl     a
-        asl     a
-        asl     a
-        clc
-        adc     sprh_r
-        clc
-        adc     sprh_imgbase
+        ; Point sprh_p at this row's image cache.  sprh_imgbase advances
+        ; by one 7-byte row per iteration.
+        lda     sprh_imgbase
         sta     sprh_p
         lda     sprh_imgbase+1
-        adc     #0
         sta     sprh_p+1
-        lda     sprh_ink,x
-        ldy     #0
-        sta     (sprh_p),y
 
         lda     sprh_cache
         bne     @pxcached
@@ -1502,7 +1540,6 @@ sprh_shift5:
         ora     #$40
         ldy     sprh_i
         sta     (sprh_dst),y
-        iny
         sta     (sprh_p),y
         inc     sprh_i
         lda     sprh_i
@@ -1529,7 +1566,6 @@ sprh_shift5:
         ldy     sprh_i
         lda     (sprh_src),y
         sta     (sprh_dst),y
-        iny
         sta     (sprh_p),y
         inc     sprh_i
         lda     sprh_i
@@ -1540,8 +1576,14 @@ sprh_shift5:
         lda     sprh_bgink
         ldy     sprh_cnt
         sta     (sprh_dst),y
-        iny
-        sta     (sprh_p),y
+
+        lda     sprh_imgbase
+        clc
+        adc     #7
+        sta     sprh_imgbase
+        lda     sprh_imgbase+1
+        adc     #0
+        sta     sprh_imgbase+1
 
         lda     sprh_src
         clc
@@ -1959,4 +2001,4 @@ sprh_bend:      .word 0
 sprh_undo_tab:
         .res    576
 sprh_img_tab:
-        .res    576
+        .res    448

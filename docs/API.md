@@ -592,15 +592,15 @@ section, with these differences:
 
 | Segment | Contents | Size |
 | --- | --- | --- |
-| `CODE` | routines, jump table and direction tables | 3305 bytes |
+| `CODE` | routines, jump table and direction tables | 3373 bytes |
 | `DATA` | slot arrays and scratch | 367 bytes |
-| `SPRHTAB` | eight 72-byte undo areas and eight 72-byte image caches | 1152 bytes |
+| `SPRHTAB` | eight 72-byte undo areas and eight 56-byte image caches | 1024 bytes |
 
-Total HIRES footprint: 4824 bytes plus 8 bytes of zero page at `$E8`–`$EF`
+Total HIRES footprint: 4764 bytes plus 8 bytes of zero page at `$E8`–`$EF`
 (`sprh_dst`, `sprh_src`, `sprh_undo`, `sprh_p`).  `SPRHTAB` must
 be page aligned; the undo and image pointers are `sprh_undo_tab + slot*72`
-and `sprh_img_tab + slot*72`.  In the supplied build the jump table starts
-at `$07AD`, code runs to `$1495`, and the tables follow at `$1700`–`$1B7F`.
+and `sprh_img_tab + slot*56`.  In the supplied build the jump table starts
+at `$07AD`, code runs to `$14D9`, and the tables follow at `$1700`–`$1AFF`.
 
 ## Memory and linker requirements
 
@@ -634,7 +634,7 @@ Total text footprint: 1562 bytes.
 
 `SPRTAB` **must be page aligned**, because the undo pointer is formed by
 putting the slot number in the low byte and the page in the high byte.
-The HIRES module's `SPRHTAB` (1152 bytes) must be page aligned too; it
+The HIRES module's `SPRHTAB` (1024 bytes) must be page aligned too; it
 uses `slot*72` addressing.  Its zero page is separate (`$E8`–`$EF`), so
 both modules may be linked, though only one can be displayed at a time.
 The supplied `src/oric.cfg` does this with:
@@ -912,8 +912,9 @@ void main(void)
 ```
 
 `make` builds the text example as `bin/sprcdemo.bin` and the autorunning
-tape `bin/sprcdemo.tap`, and the HIRES example as `bin/sprcdemoh.bin` and
-`bin/sprcdemoh.tap`, all at `$0500`.  Compile the wrappers with cc65:
+tape `bin/sprcdemo.tap`, the HIRES example as `bin/sprcdemoh.bin` and
+`bin/sprcdemoh.tap`, and the low-screen example as `bin/sprlow.bin` and
+`bin/sprlow.tap`, all at `$0500`.  Compile the wrappers with cc65:
 
 ```sh
 cl65 -t atmos -O -I src -c -o sprlib_c.o src/sprlib_c.c
@@ -1028,14 +1029,14 @@ without the cassette BASIC.
 sample designer collection at `$9C00` (no autorun), then the import demo at
 `$0500` (autorun).  Type `CLOAD""` twice.  To display your own collection,
 load its file first and then load the viewer from `bin/sprimport.tap`.
-`bin/sprimport.bin` is the 4160-byte viewer without the sample, loaded at
+`bin/sprimport.bin` is the 6912-byte viewer without the sample, loaded at
 `$0500`.
 
 `bin/sprchain.tap` and `bin/sprchain_text.tap` put a BASIC loader before
 the sample and the viewer.  The loader runs `CLOAD""` twice, so one
 `CLOAD""` loads the collection at `$9C00`, then the viewer at `$0500` and
 starts it.  `bin/sprgame.tap` and `bin/sprgame_text.tap` use the same
-loader for the example game; `bin/sprgame.bin` is its 5184-byte code.
+loader for the example game; `bin/sprgame.bin` is its 7936-byte code.
 The game keeps the current score in the HIRES HUD columns 0–2 and the best
 score in columns 4–6; collected items are moved with `spr_setpos` rather
 than deleted, and a completed round is reset by repositioning sprites.
