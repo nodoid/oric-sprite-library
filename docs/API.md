@@ -889,8 +889,8 @@ void main(void)
 ```
 
 `make` builds the text example as `bin/sprcdemo.bin` and the autorunning
-tape `bin/sprcdemo.tap`, both at `$0500`, and builds the HIRES wrapper
-objects.  Compile the wrappers with cc65:
+tape `bin/sprcdemo.tap`, and the HIRES example as `bin/sprcdemoh.bin` and
+`bin/sprcdemoh.tap`, all at `$0500`.  Compile the wrappers with cc65:
 
 ```sh
 cl65 -t atmos -O -I src -c -o sprlib_c.o src/sprlib_c.c
@@ -917,9 +917,56 @@ and supplies a `SPR_FASTCALL` definition can link them.  Tested with cc65
 
 The bindings are part of the default build: `make` produces
 `bin/sprbasic.bin`/`bin/sprbasic.tap` (BASIC module),
-`bin/sprcdemo.bin`/`bin/sprcdemo.tap` (C example) and the HIRES wrapper
-objects.  The BASIC demo tape `bin/sprbasic_demo.tap` additionally needs
-`bas2tap`.
+`bin/sprcdemo.bin`/`bin/sprcdemo.tap` (text C example),
+`bin/sprcdemoh.bin`/`bin/sprcdemoh.tap` (HIRES C example) and the HIRES
+wrapper objects.  The BASIC demo tape `bin/sprbasic_demo.tap` additionally
+needs `bas2tap`.
+
+### OSDK C
+
+OSDK's linker works on XA assembly source, not ca65 objects, so an OSDK
+project cannot link `sprlib.o` and `sprbasic.o`.  `src/sprlib_osdk.c` is
+the same C API implemented against the prebuilt module instead: it writes
+the parameter block at `$9840` and calls the jump table at `$9800` by
+address, so it is ordinary C with no assembly or linker segments.
+
+1. Build the module; `make` produces `bin/sprbasic.bin` and
+   `bin/sprbasic.tap`.
+2. Load it at `$9800` before the C program: `CLOAD""` the module tape in
+   BASIC, then load and run the C program.  The module has no autorun.
+3. Add `src/sprlib_osdk.c` to the OSDK project and include
+   `src/sprlib_osdk.h`.
+
+```c
+#include "sprlib_osdk.h"
+
+static const unsigned char ship[] = { 10, 12, 2, 2, 3,
+                                      0x60, 0x61, 0x62, 0x63 };
+
+void main(void)
+{
+    unsigned char slot;
+
+    spr_init();
+    slot = spr_new(ship);
+    for (;;) {
+        spr_begin();
+        spr_move(slot, 1, 0);
+        spr_end();
+    }
+}
+```
+
+OSDK 2.0's `__fastcall` is used when available; define
+`SPR_OSDK_NO_FASTCALL` for an older compiler.  The binding is text-mode
+only, because the fixed module is the text library.  Text-mode free memory
+ends at `$97FF`, so the module sits just above the program: keep the
+program and its C stack below `$9800`.  OSDK's C runtime zero page
+(`$50`–`$7F`) does not overlap the library's `$F0`–`$F7`.
+
+The OSDK path is compile-checked with cc65 and exercised in py65 against
+the module; it has not been built with RCC16 here because OSDK is not
+installed.
 
 ## Loading the demo
 

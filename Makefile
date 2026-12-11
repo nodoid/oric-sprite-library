@@ -46,6 +46,8 @@ BCBREL  = bin/sprbasic.bin
 BCBTAP  = bin/sprbasic.tap
 CBIN    = bin/sprcdemo.bin
 CTAP    = bin/sprcdemo.tap
+HCDEMO  = bin/sprcdemoh.bin
+HCTAP   = bin/sprcdemoh.tap
 BASDEMO = bin/sprbasic_demo.tap
 
 # Tape images are built by the helper scripts in tools/, which are not part of
@@ -58,7 +60,7 @@ TAPES =
 CHAIN_TAPES =
 $(info tools/ not found: building raw binaries only, prebuilt tapes are in bin/)
 else
-TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP)
+TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP) $(HCTAP)
 ifeq ($(BAS2TAP_FOUND),)
 CHAIN_TAPES =
 else
@@ -67,8 +69,8 @@ endif
 endif
 
 all: $(RELBIN) $(HRELBIN) $(SRELBIN) $(IRELBIN) $(GRELBIN) \
-     $(BCBREL) $(CBIN) build/sprhires_c.o build/sprhb.o \
-     $(TAPES) $(CHAIN_TAPES)
+     $(BCBREL) $(CBIN) $(HCDEMO) build/sprhires_c.o build/sprhb.o \
+     build/sprlib_osdk.o $(TAPES) $(CHAIN_TAPES)
 
 build:
 	mkdir -p build
@@ -229,6 +231,22 @@ $(CTAP): $(CBIN) tools/mktap.py
 	@mkdir -p bin
 	$(PYTHON) tools/mktap.py $(CBIN) $@ 0x0500 SPRCDEMO
 
+build/demo_c_hires.o: src/demo_c_hires.c src/sprhires.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+$(HCDEMO): build/demo_c_hires.o build/sprhires.o build/sprhb.o build/sprhires_c.o src/oric_c.cfg
+	@mkdir -p bin
+	$(CL65) -t atmos -O -C src/oric_c.cfg -m build/sprcdemoh.map -o build/sprcdemoh.bin build/demo_c_hires.o build/sprhires.o build/sprhb.o build/sprhires_c.o
+	cp build/sprcdemoh.bin $@
+
+$(HCTAP): $(HCDEMO) tools/mktap.py
+	@mkdir -p bin
+	$(PYTHON) tools/mktap.py $(HCDEMO) $@ 0x0500 SPRCDEMOH
+
+# OSDK C binding: ordinary C, no assembly or linker segments.
+build/sprlib_osdk.o: src/sprlib_osdk.c src/sprlib_osdk.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
 build/sprbasic_loader.tap: src/sprbasic.bas
 	@mkdir -p build
 	$(BAS2TAP) -b2t1 $< $@
@@ -245,6 +263,6 @@ clean:
 distclean: clean
 	rm -f $(BIN) $(RELBIN) $(HBIN) $(HRELBIN) $(SBIN) $(SRELBIN) \
 	$(IBIN) $(ITBIN) $(IRELBIN) $(GBIN) $(GTBIN) $(GRELBIN) \
-	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(BASDEMO)
+	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(HCDEMO) $(HCTAP) $(BASDEMO)
 
 .PHONY: all build chain clean distclean

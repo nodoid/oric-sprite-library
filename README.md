@@ -91,6 +91,8 @@ This produces:
 | `bin/sprbasic_demo.tap` | BASIC demo + module (needs `bas2tap`) |
 | `bin/sprcdemo.tap` | C example tape, autorun at `$0500` |
 | `bin/sprcdemo.bin` | Raw C example binary, load at `$0500` |
+| `bin/sprcdemoh.tap` | HIRES C example tape, autorun at `$0500` |
+| `bin/sprcdemoh.bin` | Raw HIRES C example binary, load at `$0500` |
 | `build/sprdemo.map` | Text demo linker map (addresses and sizes) |
 | `build/sprhires.map` | HIRES demo linker map |
 | `build/sprswitch.map` | Mode-switch demo linker map |
@@ -348,9 +350,15 @@ void main(void)
 ```
 
 `make` builds `src/demo_c.c` into `bin/sprcdemo.bin` and
-`bin/sprcdemo.tap`.  See
+`bin/sprcdemo.tap`, and `src/demo_c_hires.c` into `bin/sprcdemoh.bin` and
+`bin/sprcdemoh.tap`.  See
 [docs/API.md](docs/API.md#calling-from-c) for the contracts and the
 linker requirements.
+
+OSDK links XA assembly source rather than ca65 objects, so
+`src/sprlib_osdk.c` implements the same API against the prebuilt `$9800`
+module: load `bin/sprbasic.tap` first, then the C program.  See
+[docs/API.md](docs/API.md#osdk-c).
 
 See **[docs/API.md](docs/API.md)** for every routine's entry and exit
 registers, the sprite definition format, colour/attribute rules, collision
@@ -457,6 +465,9 @@ src/sprhires.h   C interface for the HIRES module
 src/sprhires_c.c C wrappers for the HIRES module
 src/sprhb.s      HIRES bridge for the C wrappers
 src/demo_c.c     C example
+src/demo_c_hires.c HIRES C example
+src/sprlib_osdk.h C interface for OSDK (fixed-address module)
+src/sprlib_osdk.c OSDK C binding
 src/oric_c.cfg   ld65 configuration for C programs at $0500
 Makefile         build all tapes and raw binaries
 bin/             release demo binaries
