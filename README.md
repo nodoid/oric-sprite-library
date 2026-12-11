@@ -371,8 +371,6 @@ src/demo_import.s editor-collection import and animation demo
 src/game.s       example game using a designer collection
 src/chain.bas    BASIC two-file chain loader for the one-tape demos
 src/oric.cfg     ld65 configuration (code at $0500, page-aligned undo)
-tools/mktap.py   Oric machine-code tape builder
-tools/mksample.py sample collections for the import and game tapes
 Makefile         build all tapes and raw binaries
 bin/             release demo binaries
 docs/API.md      complete developer interface
