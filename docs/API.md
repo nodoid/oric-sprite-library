@@ -1,0 +1,543 @@
+# Oric Sprite Library — API reference
+
+All routines are ordinary 6502 `JSR` targets.  Arguments are passed in
+registers or in the library's two byte variables `spr_dx` and `spr_dy`.
+The library uses zero page `$F0`–`$F7`; keep those eight bytes free.
+
+Tested with cc65 2.19 (`ca65`/`ld65`), on Oricutron 1.2 WIP rev `002279f`
+(Atmos, Oric-1 and Telestrat machine models).
+
+## Contents
+
+- [Screen model](#screen-model)
+- [Sprite definitions](#sprite-definitions)
+- [The frame model](#the-frame-model)
+- [Routine summary](#routine-summary)
+- [Routine contracts](#routine-contracts)
+- [Colours and attributes](#colours-and-attributes)
+- [Collision rules](#collision-rules)
+- [Memory and linker requirements](#memory-and-linker-requirements)
+- [Jump table](#jump-table)
+- [Loading the demo](#loading-the-demo)
+- [Limitations](#limitations)
+- [Verification](#verification)
+
+## Screen model
+
+The Oric text screen is 40 columns by 28 rows at `$BB80`.  Each character
+cell is 6 by 8 pixels and is defined by an 8-byte glyph in the character
+set at `$B400` (printable code `$20` starts at `$B500`).  The 48K
+Oric-1/Atmos memory map is assumed; the Telestrat/Stratos uses the same
+text-screen addresses.
+
+A sprite is a rectangle of `w` by `h` **character cells**, with
+`1 <= w <= 4` and `1 <= h <= 4`:
+
+```
+                 x-1   x          x+w
+                  |    |           |
+                  v    v           v
+        row y     [ink][glyph ...][bg ]
+        row y+1   [ink][glyph ...][bg ]
+        ...
+```
+
+The columns at `x-1` and `x+w` are attribute cells: the library writes
+the sprite's ink at `x-1` and restores `spr_bgink` at `x+w`.  Both cells
+are blanked.  The drawable sprite rectangle is therefore `w+2` cells
+wide, and both margin cells must be kept clear of other graphics.
+
+Coordinates are cells, not pixels:
+
+| Value | Range |
+| --- | --- |
+| `x` | `1 .. 39-w` |
+| `y` | `0 .. 27-h` |
+
+`x` cannot be zero because a left ink attribute is always written;
+`x+w` cannot exceed 39 because the restore attribute is written there.
+`y=0` is the top text row; a sprite of height 4 can start at `y=24` and
+uses rows 24–27.
+
+## Sprite definitions
+
+`spr_new` takes a pointer in `X` (low byte) and `Y` (high byte) to a
+definition block:
+
+```
+offset  size  meaning
+0       1     x        initial column, 1..39-w
+1       1     y        initial row, 0..27-h
+2       1     w        width in cells, 1..4
+3       1     h        height in cells, 1..4
+4       1     ink      ink colour 0..7 (masked with 7)
+5       w*h   shape    screen codes, row by row, left to right
+```
+
+Example, a 2x2 ship in red:
+
+```asm
+ship_def:
+        .byte 10, 12, 2, 2, 2
+        .byte $60, $61
+        .byte $62, $63
+```
+
+The shape bytes are **screen codes**, not pixel data.  Codes `$00`–`$1F`
+are attributes/control codes and must not be used.  Use printable codes
+from the ROM font, or upload four custom glyphs first:
+
+```asm
+        lda #$60
+        ldx #<glyph60
+        ldy #>glyph60
+        jsr spr_glyph
+        ; ... repeat for $61..$63
+```
+
+The library stores a pointer to the shape bytes; it does **not** copy
+them.  The definition block must remain in memory for as long as the
+sprite exists.  The `x`, `y`, `w`, `h` and `ink` fields are copied.
+
+`spr_new` validates the dimensions and bounds.  On success it returns
+the slot and marks the sprite live.  On failure (`w`/`h` out of range,
+`x`/`y` out of bounds, or no free slot) it returns `$FF` and leaves the
+slot not live.  It writes the copied fields before validation, so do not
+rely on a failed slot's contents.
+
+## The frame model
+
+Sprites are save-under/restore sprites.  Use one begin/end pair per
+frame:
+
+```asm
+frame:
+        jsr spr_begin       ; 1. erase every visible sprite
+        ; 2. move sprites, read input, test collisions
+        ;    the screen now contains only the background
+        jsr spr_end         ; 3. draw every live sprite
+        jmp frame
+```
+
+1. **`spr_begin`** walks slots 7 down to 0 and erases each visible
+   sprite by copying its saved cells back.  Reverse order unwinds
+   overlaps correctly.  Afterwards no sprite is marked visible and the
+   screen is background only.
+2. **Game logic** runs with only the background visible.  This is the
+   correct time to call `spr_move`, `spr_move_dir`, `spr_colour`,
+   `spr_touch`, `spr_new` and `spr_delete`.  `spr_move`'s background
+   test is only reliable in this phase.
+3. **`spr_end`** walks slots 0 to 7 and draws every live sprite that is
+   not already visible, saving the cells underneath.  Later slots are
+   drawn on top of earlier slots.
+
+Consequences:
+
+- Do not draw or move sprites outside this cycle without first calling
+  `spr_begin`; otherwise the saved-under data becomes stale.
+- `spr_begin` and `spr_end` are idempotent in the normal case: a second
+  `spr_begin` finds nothing visible, and a second `spr_end` finds every
+  live sprite already visible.
+- Overlapping sprites are visually resolved by slot order (higher slot
+  wins).  Collision detection is independent of drawing order.
+- A sprite created with `spr_new` between `spr_begin` and `spr_end` is
+  drawn by that `spr_end`.
+- `spr_delete` just clears the slot; delete it during the frame so its
+  old image has already been erased by `spr_begin`.
+
+## Routine summary
+
+| Routine | Jump offset | Entry | Result |
+| --- | --- | --- | --- |
+| `spr_init` | 0 | — | Clear screen and sprite list |
+| `spr_new` | 3 | `X/Y` = definition pointer | `A` = slot or `$FF`, `X` = slot |
+| `spr_delete` | 6 | `X` = slot | Slot is no longer live |
+| `spr_begin` | 9 | — | Erase all visible sprites |
+| `spr_end` | 12 | — | Draw all live sprites |
+| `spr_move` | 15 | `X` = slot, `spr_dx`/`spr_dy` | `A` = collision flags |
+| `spr_move_dir` | 18 | `X` = slot, `A` = direction 0–7 | `A` = collision flags |
+| `spr_colour` | 21 | `X` = slot, `A` = ink 0–7 | Ink changed |
+| `spr_touch` | 24 | `X` = slot A, `Y` = slot B | `A` = 1 overlap, 0 no |
+| `spr_glyph` | 27 | `A` = code, `X/Y` = 8-byte glyph | Glyph uploaded |
+
+The jump offset is the byte offset from `spr_jumps`; every entry is a
+three-byte `JMP`.  The table's address depends on where the library is
+linked.  Direct calls to the routine labels are normal; the table is
+provided for tables of routines and for callers that look up
+`spr_jumps` in the linker map.
+
+## Routine contracts
+
+### `spr_init`
+
+```
+in:   none
+out:  none
+```
+
+Fills the whole text screen (`$BB80`–`$BFDF`, 1120 bytes) with spaces,
+clears all eight slot flags, sets `spr_dx` and `spr_dy` to 0, and sets
+`spr_bgink` to 7 (white).  It does not upload glyphs.  Call once at
+startup.  Clobbers `A`, `X`, `Y` and the library's zero-page scratch.
+
+### `spr_new`
+
+```
+in:   X = low byte of definition address
+      Y = high byte of definition address
+out:  A = slot 0..7, or $FF if no slot / invalid definition
+      X = slot on success; undefined on failure
+```
+
+Allocates the lowest slot whose live bit is clear, copies `x`, `y`, `w`,
+`h` and `ink`, and points the slot at the shape bytes.  Validation:
+
+- `1 <= w <= 4`
+- `1 <= h <= 4`
+- `1 <= x` and `x+w <= 39`
+- `y+h <= 28`
+
+The new sprite is live but not visible until the next `spr_end`.
+Clobbers `A`, `X`, `Y` and zero-page scratch.
+
+### `spr_delete`
+
+```
+in:   X = slot 0..7
+out:  none
+```
+
+Clears the slot's live and visible flags.  It does not touch the screen.
+Call it between `spr_begin` and `spr_end`, after the old image has been
+erased.  Clobbers `A` only.
+
+### `spr_begin`
+
+```
+in:   none
+out:  none
+```
+
+Erases all visible sprites in reverse slot order by restoring their saved
+cells.  Clears every visible flag.  Clobbers `A`, `X`, `Y` and
+zero-page scratch.
+
+### `spr_end`
+
+```
+in:   none
+out:  none
+```
+
+Draws every live, not-yet-visible sprite in forward slot order.  For each
+row it saves `w+2` cells, writes the ink attribute at `x-1`, writes the
+`w` glyph codes, and writes `spr_bgink` at `x+w`.  Sets the visible flag.
+Clobbers `A`, `X`, `Y` and zero-page scratch.
+
+### `spr_move`
+
+```
+in:   X = slot 0..7
+      spr_dx = signed X delta (normally -1, 0 or +1)
+      spr_dy = signed Y delta (normally -1, 0 or +1)
+out:  A = flags: bit 0 set if X was blocked
+                 bit 1 set if Y was blocked
+      X preserved; Y clobbered
+```
+
+The two axes are tested independently, so a sprite can slide along a
+wall.  X is applied first, then Y, each after checking the destination
+rectangle.  A move is rejected if it would leave the allowed range or if
+any glyph cell in the destination contains a **solid background
+character**.
+
+Only the destination is tested, not the cells along the path.  Use a
+delta of -1, 0 or +1 per call.  Other sprites are not obstacles; use
+`spr_touch` for sprite-to-sprite collision.
+
+Call after `spr_begin`, while only the background is visible.
+
+### `spr_move_dir`
+
+```
+in:   X = slot 0..7
+      A = direction:
+            0 up          1 up-right    2 right      3 down-right
+            4 down        5 down-left   6 left       7 up-left
+out:  A = collision flags, as for spr_move
+      X preserved; Y clobbered
+```
+
+Converts the direction to `spr_dx`/`spr_dy` and jumps to `spr_move`.
+Directions outside 0–7 index beyond the direction table and are not
+supported.  The library's direction constants are `SPR_UP` through
+`SPR_UPLEFT` in `sprlib.inc`.
+
+### `spr_colour`
+
+```
+in:   X = slot 0..7
+      A = ink colour (masked with 7)
+out:  A = the masked ink value
+```
+
+Changes the slot's ink.  The new colour appears the next time the sprite
+is drawn; a sprite already on screen keeps its old colour until the next
+frame.  `X` and `Y` are preserved.
+
+### `spr_touch`
+
+```
+in:   X = first slot 0..7
+      Y = second slot 0..7
+out:  A = 1 if the two sprite rectangles overlap, 0 otherwise
+      Z = 1 when A is 0, Z = 0 when A is 1
+      X = second slot; Y preserved
+```
+
+Axis-aligned rectangle overlap on the glyph rectangles
+(`x..x+w-1`, `y..y+h-1`).  The attribute margins are not included.
+Edges that merely touch do not overlap.  This is not pixel-mask
+collision.  Both slots should be live; results for deleted slots are
+undefined.
+
+Typical use:
+
+```asm
+        ldx #PLAYER
+        ldy #ENEMY
+        jsr spr_touch
+        beq no_hit          ; A=0
+        ; hit
+```
+
+### `spr_glyph`
+
+```
+in:   A = printable screen code ($20..$7F)
+      X = low byte of 8-byte glyph
+      Y = high byte of 8-byte glyph
+out:  A undefined; X preserved; Y clobbered (nothing is written if the
+      code is outside $20..$7F)
+```
+
+Copies eight bytes to the character set address `$B400 + code*8`.
+Printable code `$20` therefore writes `$B500`; code `$60` writes
+`$B700`.  Upload glyphs once, before drawing sprites that use them.
+Codes below `$20` are attributes/control codes, and codes `$80` and
+above are outside the supported printable range; both are ignored.
+
+Each glyph byte is one pixel row, top row first:
+
+```
+bit  5 4 3 2 1 0
+     * * * * * *
+     ^           ^
+   leftmost    rightmost
+```
+
+Bits 7 and 6 are not displayed by the Oric text ULA.  A set bit is an
+ink pixel, a clear bit is paper.  The library does not save or restore
+the character set; uploading a code replaces the current glyph for that
+code everywhere on screen.
+
+## Colours and attributes
+
+Oric text attributes are serial: an attribute byte occupies a character
+cell and changes the ink/paper/charset for the rest of that text row.
+The ULA resets attributes at the start of each row.
+
+For every sprite row the library writes:
+
+| Cell | Byte |
+| --- | --- |
+| `x-1` | sprite ink (0–7) |
+| `x .. x+w-1` | the sprite's screen codes |
+| `x+w` | `spr_bgink` (default 7) |
+
+`spr_bgink` is the colour restored after the sprite.  It applies to the
+remainder of that row, not just the next cell.  If the surrounding
+background is not white, set it before drawing:
+
+```asm
+        lda #4
+        sta spr_bgink
+```
+
+The paper colour is never changed.  The two attribute cells are blank,
+so the sprite's visual footprint is `w+2` cells; keep the cells at
+`x-1` and `x+w` clear.  A sprite at the right edge will blank the
+character in column 39, and a sprite at the left edge blanks column 0.
+
+`spr_new` masks the definition's ink with 7, and `spr_colour` masks its
+argument with 7.  Black (0) is a valid ink but is invisible on the
+default black paper.
+
+## Collision rules
+
+### Background collision (`spr_move`)
+
+For every glyph cell of the destination rectangle, the screen byte is
+read:
+
+- space (`$20`) — clear
+- any other byte `>= $20` — solid, move rejected
+- any byte `< $20` — clear (attributes are not treated as walls)
+
+Out-of-range destinations are rejected: `x < 1`, `x+w > 39`, or
+`y+h > 28`.  The margins at `x-1`/`x+w` are not tested.  The returned
+flags say which axis was blocked; a diagonal move can therefore succeed
+on one axis and be blocked on the other.
+
+Because the test reads screen bytes, call `spr_move` after `spr_begin`.
+Otherwise a sprite's own glyphs or another sprite's glyphs can be seen as
+solid background.
+
+### Sprite collision (`spr_touch`)
+
+The test is:
+
+```
+ax < bx+bw  and  bx < ax+aw  and
+ay < by+bh  and  by < ay+ah
+```
+
+It uses the current `x`, `y`, `w`, `h` values, so call it after movement.
+It is independent of `spr_begin`/`spr_end` and independent of visibility.
+
+## Memory and linker requirements
+
+### Zero page
+
+The library reserves eight bytes:
+
+| Address | Symbol | Use |
+| --- | --- | --- |
+| `$F0`/`$F1` | `spr_dst` | screen destination pointer |
+| `$F2`/`$F3` | `spr_src` | shape/glyph source pointer |
+| `$F4`/`$F5` | `spr_undo` | saved-cell cursor |
+| `$F6`/`$F7` | `spr_p` | scan/definition pointer |
+
+Change `SPR_ZP` in `sprlib.inc` if your program needs a different page.
+Do not call the library from an interrupt while the main program uses
+it; it is not re-entrant.
+
+### Segments
+
+The library emits:
+
+| Segment | Contents | Size |
+| --- | --- | --- |
+| `CODE` | routines and jump table | 941 bytes |
+| `RODATA` | 28 row-address low bytes, 28 high bytes | 56 bytes |
+| `DATA` | slot arrays and scratch | 83 bytes |
+| `SPRTAB` | eight 32-byte undo areas | 256 bytes |
+
+`SPRTAB` **must be page aligned**, because the undo pointer is formed by
+putting the slot number in the low byte and the page in the high byte.
+The supplied `src/oric.cfg` does this with:
+
+```
+SEGMENTS {
+    SPRTAB: load = RAM, type = rw, align = $100;
+}
+```
+
+If you use your own linker configuration, add that line.  The other
+segments can be placed anywhere in RAM.  The library has no fixed load
+address; the supplied tape loads at `$0500`, but the code is relocatable
+as long as it is linked for the address where it will run.
+
+The undo buffer is large enough for the worst case: a 4x4 sprite needs
+`(4+2) * 4 = 24` bytes per slot, and 32 bytes are reserved.
+
+### Screen and charset
+
+The library reads and writes the standard text screen at `$BB80` and the
+character set at `$B400`.  It assumes text mode; it does not switch modes
+or save the screen.  `spr_init` overwrites the whole 40x28 screen.
+
+## Jump table
+
+`spr_jumps` is the first label in the library's `CODE` segment:
+
+```
+offset  routine
+0       spr_init
+3       spr_new
+6       spr_delete
+9       spr_begin
+12      spr_end
+15      spr_move
+18      spr_move_dir
+21      spr_colour
+24      spr_touch
+27      spr_glyph
+```
+
+Each entry is `JMP routine` (three bytes).  The table's address is not
+fixed by the library; look up `spr_jumps` in your linker map.  The
+supplied build places it at `$0853` (code then runs to `$0BFF`).
+
+## Loading the demo
+
+`bin/sprdemo.tap` is a standard Oric machine-code tape:
+
+- header: language `$80`, autorun `$C7`
+- load address `$0500`
+- end address `$0F00` (the last byte is a sacrificial byte for the ROM
+  loader)
+- name `SPRDEMO`
+- data: the 2560-byte binary, ending at `$0EFF`
+
+On Oric-1/Atmos, `CLOAD""` loads and autostarts it.  In Oricutron:
+
+```sh
+oricutron -m atmos -t bin/sprdemo.tap --turbotape on
+oricutron -m oric1 -t bin/sprdemo.tap --turbotape on
+```
+
+`bin/sprdemo.bin` is the same 2560-byte image without the tape wrapper.
+Load it at `$0500` and `JMP $0500`.  This is the route for Telestrat/
+Stratos, which does not have the Oric-1/Atmos cassette BASIC.  In the
+Oricutron Telestrat test the binary was loaded through Telemon and
+started at `$0500`; the TAP cannot be CLOADed on that machine.
+
+## Limitations
+
+- Text mode only: 40x28 cells, 6x8 pixels per cell.  No HIRES, no
+  pixel-granular positioning.
+- Maximum eight sprites; maximum 4x4 cells each.
+- One ink per sprite per frame.  Paper cannot be changed per sprite.
+- The two attribute cells at `x-1` and `x+w` are overwritten every row.
+  They must be clear, and a sprite at a screen edge blanks the edge cell.
+- The trailing attribute restores `spr_bgink` for the rest of the row,
+  not the colour that was there before the sprite.
+- Movement tests only the destination and uses a delta of -1/0/+1.
+  There is no swept collision and sprites do not block each other.
+- Collision is rectangle-based, not pixel-mask-based.
+- The shape data is referenced, not copied.  Keep it resident.
+- `spr_init` clears the screen and all slots; there is no save/restore of
+  a previous screen.
+- The library is not re-entrant and not interrupt-safe while in use.
+- `spr_glyph` permanently replaces the selected character glyphs until
+  you restore them.
+
+## Verification
+
+The demo was run in Oricutron 1.2 WIP (rev `002279f`) with the real ROMs:
+
+- **Atmos** (`basic11b.rom`): tape autostart, screen/colour rendering,
+  arrow-key movement in all four directions and diagonals, background
+  blocking at the border, and collision counter increments.
+- **Oric-1** (`basic10.rom`): tape autostart, same display and collision
+  behaviour, right-arrow movement.
+- **Telestrat** (`telmon24.rom`): raw binary at `$0500` (the TAP format is
+  not loadable there), same display, colour, collision and right-arrow
+  movement.
+
+Oricutron was instrumented locally with a screen-memory dump and a key
+injection hook for automated verification.  Those hooks are not part of
+this repository and the library does not depend on them.  Stratos uses
+the same ULA/PSG/VIA architecture as the Telestrat; it was not separately
+emulated.
