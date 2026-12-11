@@ -31,6 +31,8 @@ page-aligned undo buffer) and 8 further zero-page bytes.
 - Optional HIRES backend: up to **8 pixel sprites**, each 1–6 bytes wide
   (6–36 pixels) and 1–8 pixel rows high, with one-pixel horizontal
   positioning, per-sprite ink and bitmap background collision.
+- Solid HIRES movement: `sprh_move_solid` erases, moves and redraws one
+  sprite per call, and the six pixel-shift phases are unrolled.
 - Sprite graphics are ordinary Oric character codes, so a sprite can be
   built from the ROM font or from custom 6x8 glyphs uploaded with
   `spr_glyph`.
@@ -273,7 +275,7 @@ neighbouring screen bytes:
 
 ```asm
 .include "sprhires.inc"
-.import sprh_init, sprh_new, sprh_begin, sprh_end, sprh_move
+.import sprh_init, sprh_new, sprh_move_solid
 .import sprh_dx, sprh_dy
 
         jsr sprh_init         ; select HIRES, clear the bitmap screen
@@ -283,14 +285,12 @@ neighbouring screen bytes:
         jsr sprh_new
 
 loop:
-        jsr sprh_begin
         lda #1
         sta sprh_dx
         lda #0
         sta sprh_dy
         ldx #0
-        jsr sprh_move
-        jsr sprh_end
+        jsr sprh_move_solid   ; erase, move and redraw in one call
         jmp loop
 
 ship_def:
@@ -305,7 +305,9 @@ to `$BFDF`.
 
 For solid animation, `sprh_move_solid` erases the old image, moves and
 redraws in one call, so a sprite is absent only for its own erase/draw
-instead of for the whole frame.  The HIRES C demo uses it.
+instead of for the whole frame.  The HIRES C demo uses it.  The
+`sprh_begin`/`sprh_end` pair is still available when a whole frame should
+be erased and redrawn together.
 
 ### Calling from BASIC
 
@@ -500,6 +502,9 @@ sprite-editor/   BASIC pixel designer and binary format (separate project)
   the pixel horizontally and vertically, but its ink/background attribute
   margins still occupy whole six-pixel cells.
 - Each sprite is one colour per frame; the paper colour is not changed.
+- `sprh_move_solid` still blanks the moved sprite for its own erase/draw
+  (about 10 ms at 1 MHz); a composite draw would be needed to remove that
+  entirely.
 - HIRES attribute cells at `x-1` and `x+w` always occupy six visible
   pixels, so a sprite beside a wall blanks the wall cell in its margin.
   Its `sprh_bgink` must match the surrounding ink.
