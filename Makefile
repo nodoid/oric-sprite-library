@@ -48,6 +48,8 @@ CBIN    = bin/sprcdemo.bin
 CTAP    = bin/sprcdemo.tap
 HCDEMO  = bin/sprcdemoh.bin
 HCTAP   = bin/sprcdemoh.tap
+CRBIN   = bin/sprcross.bin
+CRTAP   = bin/sprcross.tap
 BASDEMO = bin/sprbasic_demo.tap
 
 # Tape images are built by the helper scripts in tools/, which are not part of
@@ -60,7 +62,7 @@ TAPES =
 CHAIN_TAPES =
 $(info tools/ not found: building raw binaries only, prebuilt tapes are in bin/)
 else
-TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP) $(HCTAP)
+TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP) $(HCTAP) $(CRTAP)
 ifeq ($(BAS2TAP_FOUND),)
 CHAIN_TAPES =
 else
@@ -69,7 +71,7 @@ endif
 endif
 
 all: $(RELBIN) $(HRELBIN) $(SRELBIN) $(IRELBIN) $(GRELBIN) \
-     $(BCBREL) $(CBIN) $(HCDEMO) build/sprhires_c.o build/sprhb.o \
+     $(BCBREL) $(CBIN) $(HCDEMO) $(CRBIN) build/sprhires_c.o build/sprhb.o \
      build/sprlib_osdk.o $(TAPES) $(CHAIN_TAPES)
 
 build:
@@ -243,6 +245,18 @@ $(HCTAP): $(HCDEMO) tools/mktap.py
 	@mkdir -p bin
 	$(PYTHON) tools/mktap.py $(HCDEMO) $@ 0x0500 SPRCDEMOH
 
+build/demo_c_cross.o: src/demo_c_cross.c src/sprhires.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+$(CRBIN): build/demo_c_cross.o build/sprhires.o build/sprhb.o build/sprhires_c.o src/oric_c.cfg
+	@mkdir -p bin
+	$(CL65) -t atmos -O -C src/oric_c.cfg -m build/sprcross.map -o build/sprcross.bin build/demo_c_cross.o build/sprhires.o build/sprhb.o build/sprhires_c.o
+	cp build/sprcross.bin $@
+
+$(CRTAP): $(CRBIN) tools/mktap.py
+	@mkdir -p bin
+	$(PYTHON) tools/mktap.py $(CRBIN) $@ 0x0500 SPRCROSS
+
 # OSDK C binding: ordinary C, no assembly or linker segments.
 build/sprlib_osdk.o: src/sprlib_osdk.c src/sprlib_osdk.h | build
 	$(CL65) -t atmos -O -I src -c -o $@ $<
@@ -263,7 +277,8 @@ clean:
 distclean: clean
 	rm -f $(BIN) $(RELBIN) $(HBIN) $(HRELBIN) $(SBIN) $(SRELBIN) \
 	$(IBIN) $(ITBIN) $(IRELBIN) $(GBIN) $(GTBIN) $(GRELBIN) \
-	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(HCDEMO) $(HCTAP) $(BASDEMO)
+	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(HCDEMO) $(HCTAP) \
+	$(CRBIN) $(CRTAP) $(BASDEMO)
 
 test: all
 	python3 tests/test_hires_composite.py

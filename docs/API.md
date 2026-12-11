@@ -849,10 +849,11 @@ still referenced and must stay resident.
 cycle: it draws the new image over the old one and restores only the old
 bytes the new image does not cover, so the sprite is never blank.  It
 checks the destination like `sprh_move`, masking out the sprite's own old
-ink so it does not block itself while other sprites drawn over it still
-do.  A move that stays inside the bytes the sprite already covers skips
-the destination check, since only another sprite already overlapping it
-could be hit.  The HIRES demo uses it.
+image row by row so it does not block itself while other sprites drawn
+over it still do.  A move that stays inside the bytes the sprite already
+covers skips the destination check, since only another sprite already
+overlapping it could be hit.  The HIRES demo and the crossing example
+(`bin/sprcross.tap`) use it.
 
 ```c
 #include "sprlib.h"

@@ -97,6 +97,8 @@ This produces:
 | `bin/sprcdemo.bin` | Raw C example binary, load at `$0500` |
 | `bin/sprcdemoh.tap` | HIRES C example tape, autorun at `$0500` |
 | `bin/sprcdemoh.bin` | Raw HIRES C example binary, load at `$0500` |
+| `bin/sprcross.tap` | HIRES crossing example tape, autorun at `$0500` |
+| `bin/sprcross.bin` | Raw crossing example binary, load at `$0500` |
 | `build/sprdemo.map` | Text demo linker map (addresses and sizes) |
 | `build/sprhires.map` | HIRES demo linker map |
 | `build/sprswitch.map` | Mode-switch demo linker map |
@@ -314,13 +316,15 @@ bytes the sprite already covers skips the check altogether.  The HIRES C
 demo uses it.  The `sprh_begin`/`sprh_end` pair is still available when a
 whole frame should be erased and redrawn together.
 
-On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,700 cycles
-(~20 ms) and erasing them about 6,500 cycles; the six-phase pixel shift is
-unrolled.  A composite move of one sprite costs about 17,400 cycles when
-it stays in the bytes the sprite already covers and about 26,600 when it
-crosses into new ones, because the check leaves each row's shifted bytes
-behind for the draw to reuse.  That is not cheaper than erasing and
-redrawing the whole frame, but it never leaves the sprite blank.
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,800 cycles
+(~21 ms) and erasing them about 6,500 cycles; the six-phase pixel shift is
+unrolled.  A composite move of one sprite costs about 16,300 cycles when
+it stays in the bytes the sprite already covers and about 39,900 when it
+crosses into new ones.  The check shifts the old image row by row, so a
+sprite with a sparse first row does not block itself, and the draw reuses
+the rows the check shifted.  A crossing move is therefore more expensive
+than erasing and redrawing the whole frame (about 33,300), but it never
+leaves the sprite blank.
 
 ### Calling from BASIC
 
@@ -369,8 +373,11 @@ void main(void)
 ```
 
 `make` builds `src/demo_c.c` into `bin/sprcdemo.bin` and
-`bin/sprcdemo.tap`, and `src/demo_c_hires.c` into `bin/sprcdemoh.bin` and
-`bin/sprcdemoh.tap`.  See
+`bin/sprcdemo.tap`, `src/demo_c_hires.c` into `bin/sprcdemoh.bin` and
+`bin/sprcdemoh.tap`, and `src/demo_c_cross.c` into `bin/sprcross.bin` and
+`bin/sprcross.tap`.  The crossing example runs two arrows toward each
+other on adjacent rows with `sprh_move_solid`, so they pass without a
+trail and neither is ever blank.  See
 [docs/API.md](docs/API.md#calling-from-c) for the contracts and the
 linker requirements.
 
@@ -406,6 +413,28 @@ POKE 38978,10 : POKE 38979,12 : POKE 38980,2 : POKE 38981,2 : POKE 38982,3
 POKE 38983,96 : POKE 38984,97 : POKE 38985,98 : POKE 38986,99
 CALL 38915 : CALL 38924 : CALL 38927
 ```
+
+### Capturing the screenshots
+
+All three are captures of the Oricutron window, cropped to the display
+area and scaled 2x with nearest-neighbour.  Mount the tape and let it
+autorun:
+
+```sh
+/Applications/Oricutron/oricutron -m atmos -R soft --scanlines off \
+    -w -t bin/sprcdemoh.tap --turbotape on
+```
+
+The window is 640x752 at (640,118) on a 1920x1080 screen and the display
+area is (80,46)-(560,494) inside it.  The HIRES picture is the 480x400
+crop at (720,164), scaled to 960x800; the text screen is the 480x448 crop
+at the same origin, scaled to 960x896.  `screencapture -x` grabs the
+frame.
+
+For the BASIC shot, mount `bin/sprbasic.tap` instead and type the lines
+above.  Oricutron ignores synthetic key taps because the Oric scans the
+keyboard at 50 Hz, so copy each line with `pbcopy`, press F12 to paste it,
+and hold Return for a few frames.
 
 ## Memory use
 
