@@ -720,9 +720,12 @@ the HIRES screen.  Lower `HIMEM` before loading it:
 
 `HIMEM 37888` (`$9400`) is enough for the module alone; the lower value
 leaves `$9300`–`$97FF` for definition blocks or a designer collection.
-The addresses below are fixed by `src/sprbasic.cfg`; relinking with that
-configuration keeps them.  Oric-1 BASIC does not accept hexadecimal
-`POKE` addresses, so the tables give decimal values.
+`bin/sprbasic.bin` is the same 2048-byte module without the tape wrapper:
+load it at `$9800` with another loader (for example on Telestrat/Stratos)
+and call the same addresses.  The addresses below are fixed by
+`src/sprbasic.cfg`; relinking with that configuration keeps them.  Oric-1
+BASIC does not accept hexadecimal `POKE` addresses, so the tables give
+decimal values.
 
 ### BASIC entry points
 
@@ -813,6 +816,28 @@ sprlib.o    sprbasic.o    sprlib_c.o      text
 sprhires.o  sprhb.o       sprhires_c.o    HIRES, optional
 ```
 
+### C routines
+
+| Text | HIRES | Arguments | Result |
+| --- | --- | --- | --- |
+| `spr_init` | `sprh_init` | — | — |
+| `spr_new` | `sprh_new` | `const void *def` | slot or `SPR_NONE` |
+| `spr_load` | `sprh_load` | `const void *block` | slot or `SPR_NONE` |
+| `spr_delete` | `sprh_delete` | `slot` | — |
+| `spr_begin` | `sprh_begin` | — | — |
+| `spr_end` | `sprh_end` | — | — |
+| `spr_move` | `sprh_move` | `slot, dx, dy` | collision flags |
+| `spr_move_dir` | `sprh_move_dir` | `slot, dir` | collision flags |
+| `spr_setpos` | `sprh_setpos` | `slot, x, y` | 1 valid, 0 invalid |
+| `spr_colour` | `sprh_colour` | `slot, ink` | masked ink |
+| `spr_touch` | `sprh_touch` | `slot_a, slot_b` | 1 overlap, 0 no |
+| `spr_glyph` | — | `code, const void *glyph` | — |
+
+All are `SPR_FASTCALL`.  `spr_glyph` copies the eight glyph bytes into the
+bridge buffer before uploading, so the source need not stay resident; the
+sprite definitions and designer blocks passed to `spr_new`/`spr_load` are
+still referenced and must stay resident.
+
 ```c
 #include "sprlib.h"
 
@@ -838,11 +863,38 @@ void main(void)
 }
 ```
 
-`make` builds this example as `bin/sprcdemo.bin` and the autorunning tape
-`bin/sprcdemo.tap`, both at `$0500`.  Compile the wrappers with cc65:
+HIRES uses the same pattern with `sprhires.h`:
+
+```c
+#include "sprhires.h"
+
+static const unsigned char pixel[] = {
+    60, 80, 3, 2, 2,             /* x, y, w, h, ink */
+    0x00, 0x07, 0x00,            /* row 0, six pixels per byte */
+    0x3F, 0x3F, 0x3F             /* row 1 */
+};
+
+void main(void)
+{
+    unsigned char slot;
+
+    sprh_init();
+    slot = sprh_new(pixel);
+    for (;;) {
+        sprh_begin();
+        sprh_move(slot, 1, 0);
+        sprh_end();
+    }
+}
+```
+
+`make` builds the text example as `bin/sprcdemo.bin` and the autorunning
+tape `bin/sprcdemo.tap`, both at `$0500`, and builds the HIRES wrapper
+objects.  Compile the wrappers with cc65:
 
 ```sh
 cl65 -t atmos -O -I src -c -o sprlib_c.o src/sprlib_c.c
+cl65 -t atmos -O -I src -c -o sprhires_c.o src/sprhires_c.c
 ```
 
 `src/oric_c.cfg` is a ready linker configuration for a raw program at
@@ -862,6 +914,12 @@ cc65, `__fastcall` otherwise); they contain no C-stack arithmetic, so any
 6502 C compiler that generates the `_`-prefixed names used by the bridge
 and supplies a `SPR_FASTCALL` definition can link them.  Tested with cc65
 2.18 and `-t atmos`.
+
+The bindings are part of the default build: `make` produces
+`bin/sprbasic.bin`/`bin/sprbasic.tap` (BASIC module),
+`bin/sprcdemo.bin`/`bin/sprcdemo.tap` (C example) and the HIRES wrapper
+objects.  The BASIC demo tape `bin/sprbasic_demo.tap` additionally needs
+`bas2tap`.
 
 ## Loading the demo
 
