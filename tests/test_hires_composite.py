@@ -127,6 +127,88 @@ def check(label, got, want):
         raise AssertionError("%s: got %s, want %s" % (label, got, want))
 
 
+def shift_at(phase, r, i):
+    hi = BITMAP[r * W + i] if i < W else 0
+    lo = BITMAP[r * W + i - 1] if i > 0 else 0
+    if phase == 0:
+        return hi & 0x3F
+    return ((hi << phase) & 0x3F) | (lo >> (6 - phase))
+
+
+def expected_row_at(oldx, newx, r):
+    oldphase, oldcnt, oldw, oldleft = geometry(oldx)
+    newphase, newcnt, neww, newleft = geometry(newx)
+    lo = min(oldleft, newleft)
+    hi = max(oldleft + oldw, newleft + neww)
+    row = [PATTERN] * (hi - lo)
+    for i in range(neww):
+        c = newleft + i
+        if i == 0:
+            val = INK
+        elif i == neww - 1:
+            val = BGINK
+        else:
+            val = shift_at(newphase, r, i - 1) | 0x40
+        row[c - lo] = val
+    return row, lo, hi
+
+
+def nonuniform_bitmap(sym):
+    """Every screen row must use its own bitmap row, not the first one."""
+    global BITMAP
+    saved = BITMAP
+    BITMAP = [0x3F, 0x15, 0x2A, 0x0C]
+    try:
+        h = Harness(sym)
+        h.init()
+        h.new(10, 20)
+        h.draw()
+        x = 10
+        for _ in range(6):
+            oldx = x
+            h.move(1, 0)
+            x += 1
+            for r in range(H):
+                row, lo, hi = expected_row_at(oldx, x, r)
+                check("nonuniform x=%d row=%d" % (x, r),
+                      h.screen(20 + r, hi - lo, lo), row)
+    finally:
+        BITMAP = saved
+
+
+def redraw_matches_composite(sym):
+    """The erase-everything frame must land on the same screen bytes, and
+    the composite path must leave the real background in the undo buffer."""
+    composite = Harness(sym)
+    composite.init(0x00)
+    composite.new(10, 20)
+    composite.draw()
+
+    frame = Harness(sym)
+    frame.init(0x00)
+    frame.new(10, 20)
+    frame.draw()
+
+    x = 10
+    for _ in range(8):
+        composite.move(1, 0)
+        x += 1
+        frame.m.memory[sym["sprh_dx"]] = 1
+        frame.m.memory[sym["sprh_dy"]] = 0
+        frame.m.x = 0
+        frame.call("sprh_begin")
+        frame.m.x = 0
+        frame.call("sprh_move")
+        frame.call("sprh_end")
+        for y in range(19, 24):
+            check("redraw x=%d y=%d" % (x, y),
+                  composite.screen(y, 12), frame.screen(y, 12))
+        width = geometry(x)[2]
+        for y in range(20, 20 + H):
+            check("redraw undo x=%d y=%d" % (x, y),
+                  composite.undo(y, width, 20), [0x00] * width)
+
+
 def main():
     sym = load_symbols()
     h = Harness(sym)
@@ -211,6 +293,12 @@ def main():
     check("sprite block flag", flags & 1, 1)
     check("sprite block screen0", h.screen(20, 5), before0)
     check("sprite block screen1", h.screen(20, 5, 20), before1)
+
+    # A bitmap whose rows differ must not repeat its first row.
+    nonuniform_bitmap(sym)
+
+    # The erase-everything frame must agree with the composite move.
+    redraw_matches_composite(sym)
 
     print("PASS hires composite move")
     return 0

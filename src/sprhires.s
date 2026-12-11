@@ -482,9 +482,51 @@ sprh_jumps:
         cpy     sprh_tmp2
         bne     @copyold
 
-        ; Check the destination against the background.  The saved old
-        ; background stands in for the old rectangle, so the sprite does
-        ; not block itself.
+        ; New rectangle geometry.  It is computed before the checks so a
+        ; move that stays inside the old rectangle can skip them.
+        lda     sprh_newx
+        jsr     sprh_div6
+        lda     sprh_col
+        sta     sprh_newcol
+        lda     sprh_phase
+        sta     sprh_tmp
+        lda     sprh_w,x
+        sta     sprh_newcnt
+        lda     sprh_tmp
+        beq     @newnp
+        inc     sprh_newcnt
+@newnp:
+        lda     sprh_newcnt
+        clc
+        adc     #2
+        sta     sprh_neww
+        lda     sprh_newcol
+        sec
+        sbc     #1
+        sta     sprh_newleft
+        clc
+        adc     sprh_neww
+        sta     sprh_newright
+
+        ; Every byte of a contained move is one the sprite already covers,
+        ; so only another sprite overlapping it could be hit.
+        lda     sprh_newy
+        cmp     sprh_oldy
+        bne     @docheck
+        lda     sprh_newleft
+        cmp     sprh_oldleft
+        bcc     @docheck
+        clc
+        adc     sprh_neww
+        cmp     sprh_oldright
+        beq     @skipcheck
+        bcs     @docheck
+@skipcheck:
+        jmp     @checks_done
+@docheck:
+
+        ; Check the destination against the background, masking out the
+        ; sprite's own old ink so it does not block itself.
         lda     #1
         sta     sprh_check_old
         lda     sprh_dx
@@ -528,31 +570,6 @@ sprh_jumps:
         lda     sprh_flags_tmp
         rts
 @moved2:
-        ; New rectangle geometry.
-        lda     sprh_newx
-        jsr     sprh_div6
-        lda     sprh_col
-        sta     sprh_newcol
-        lda     sprh_phase
-        sta     sprh_tmp
-        lda     sprh_w,x
-        sta     sprh_newcnt
-        lda     sprh_tmp
-        beq     @newnp
-        inc     sprh_newcnt
-@newnp:
-        lda     sprh_newcnt
-        clc
-        adc     #2
-        sta     sprh_neww
-        lda     sprh_newcol
-        sec
-        sbc     #1
-        sta     sprh_newleft
-        clc
-        adc     sprh_neww
-        sta     sprh_newright
-
         ; Draw the new image over the old one.
         lda     sprh_newx
         sta     sprh_x,x
@@ -1374,22 +1391,6 @@ sprh_shift5:
         beq     @nophase
         inc     sprh_cnt
 @nophase:
-
-        ; The shifted bitmap byte depends on the column, not the row, so
-        ; shift once per column instead of once per screen byte.
-        lda     #0
-        sta     sprh_i
-@mkpx:
-        lda     sprh_i
-        jsr     sprh_shift_byte
-        ora     #$40
-        ldy     sprh_i
-        sta     sprh_newmask,y
-        inc     sprh_i
-        lda     sprh_i
-        cmp     sprh_cnt
-        bne     @mkpx
-
         lda     #0
         sta     sprh_r
 @row:
@@ -1434,8 +1435,10 @@ sprh_shift5:
         lda     #0
         sta     sprh_i
 @px:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        ora     #$40
         ldy     sprh_i
-        lda     sprh_newmask,y
         sta     (sprh_dst),y
         inc     sprh_i
         lda     sprh_i
@@ -1445,6 +1448,14 @@ sprh_shift5:
         lda     sprh_bgink
         ldy     sprh_cnt
         sta     (sprh_dst),y
+
+        lda     sprh_src
+        clc
+        adc     sprh_w,x
+        sta     sprh_src
+        lda     sprh_src+1
+        adc     #0
+        sta     sprh_src+1
 
         lda     sprh_undo
         clc
@@ -1514,44 +1525,36 @@ sprh_shift5:
         inc     sprh_cnt
 @nophase:
 
-        ; The shifted bitmap byte depends on the column, not the row, so
-        ; shift once per column instead of once per screen byte.  The same
-        ; pass builds the mask that hides the sprite's own old ink.
+        ; The mask that hides the sprite's own old ink depends on the
+        ; column only, so build it once for the whole check.
         lda     #0
         sta     sprh_i
-@mask:
-        lda     sprh_i
-        jsr     sprh_shift_byte
-        ora     #$40
-        ldy     sprh_i
-        sta     sprh_newmask,y
-
+@ckmask:
         lda     #$FF
         sta     sprh_tmp
         lda     sprh_check_old
-        beq     @maskstore
+        beq     @ckstore
         lda     sprh_col
         clc
         adc     sprh_i
         cmp     sprh_oldleft
-        bcc     @maskstore
+        bcc     @ckstore
         cmp     sprh_oldright
-        bcs     @maskstore
+        bcs     @ckstore
         sec
         sbc     sprh_oldleft
         tay
         lda     sprh_oldmask,y
         eor     #$FF
         sta     sprh_tmp
-@maskstore:
+@ckstore:
         ldy     sprh_i
         lda     sprh_tmp
         sta     sprh_ckmask,y
-
         inc     sprh_i
         lda     sprh_i
         cmp     sprh_cnt
-        bne     @mask
+        bne     @ckmask
 
         lda     #0
         sta     sprh_r
@@ -1572,6 +1575,20 @@ sprh_shift5:
         clc
         adc     sprh_r
         sta     sprh_ck_row
+
+        ; Shift this row's bitmap bytes once for the whole row.
+        lda     #0
+        sta     sprh_i
+@newmask:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        ora     #$40
+        ldy     sprh_i
+        sta     sprh_newmask,y
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
+        bne     @newmask
 
         ; The ink cell on the left and the restore cell on the right are
         ; overwritten by drawing, so a destination whose margins contain
@@ -1651,6 +1668,14 @@ sprh_shift5:
         lda     sprh_i
         cmp     sprh_cnt
         bne     @col
+
+        lda     sprh_src
+        clc
+        adc     sprh_w,x
+        sta     sprh_src
+        lda     sprh_src+1
+        adc     #0
+        sta     sprh_src+1
 
         inc     sprh_r
         lda     sprh_r

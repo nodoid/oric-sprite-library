@@ -54,6 +54,13 @@ def main():
         m.x = 0
         composite += call(h, "sprh_move_solid")
 
+    crossed = 0
+    for i in range(ITERATIONS):
+        m.memory[dx] = 6 if i % 2 == 0 else 0xFA
+        m.memory[dy] = 0
+        m.x = 0
+        crossed += call(h, "sprh_move_solid")
+
     move_total = 0
     draw = 0
     erase = 0
@@ -66,6 +73,7 @@ def main():
         move_total += call(h, "sprh_move")
 
     composite //= ITERATIONS
+    crossed //= ITERATIONS
     move_total //= ITERATIONS
     draw //= ITERATIONS
     erase //= ITERATIONS
@@ -74,7 +82,8 @@ def main():
     print("  sprh_begin (erase two)   %6d cycles" % erase)
     print("  sprh_end (draw two)      %6d cycles" % draw)
     print("  begin+sprh_move+end      %6d cycles/frame" % frame)
-    print("  sprh_move_solid          %6d cycles/move" % composite)
+    print("  sprh_move_solid same     %6d cycles/move" % composite)
+    print("  sprh_move_solid crossed  %6d cycles/move" % crossed)
     return 0
 
 
