@@ -39,14 +39,26 @@ CHBIN   = bin/sprchain.tap
 CHTBIN  = bin/sprchain_text.tap
 CHAINLOAD = build/chain.tap
 
+# Tape images are built by the helper scripts in tools/, which are not part of
+# the repository.  Without them only the raw binaries and linker maps are built.
+TOOLS_FOUND := $(wildcard tools/mktap.py tools/mksample.py)
+HAVE_TOOLS  = $(if $(filter 2,$(words $(TOOLS_FOUND))),1,)
+
+ifeq ($(HAVE_TOOLS),)
+TAPES =
+CHAIN_TAPES =
+$(info tools/ not found: building raw binaries only, prebuilt tapes are in bin/)
+else
+TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN)
 ifeq ($(BAS2TAP_FOUND),)
 CHAIN_TAPES =
 else
 CHAIN_TAPES = $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN)
 endif
+endif
 
-all: $(BIN) $(RELBIN) $(HBIN) $(HRELBIN) $(SBIN) $(SRELBIN) \
-     $(IBIN) $(ITBIN) $(IRELBIN) $(GRELBIN) $(CHAIN_TAPES)
+all: $(RELBIN) $(HRELBIN) $(SRELBIN) $(IRELBIN) $(GRELBIN) \
+     $(TAPES) $(CHAIN_TAPES)
 
 build:
 	mkdir -p build

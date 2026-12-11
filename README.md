@@ -49,15 +49,22 @@ page-aligned undo buffer) and 8 further zero-page bytes.
 
 ## Quick start
 
-Requirements: [cc65](https://cc65.github.io/) (`ca65`, `ld65`) and Python 3.
+Requirements: [cc65](https://cc65.github.io/) (`ca65`, `ld65`).
 
 ```sh
 make
 ```
 
-`bas2tap` is only needed to rebuild the one-tape chain and game loaders;
-the release tapes in `bin/` are ready to use.  Use
-`make BAS2TAP=/path/to/bas2tap chain` to rebuild them.
+This assembles and links every demo and game into the raw binaries in
+`bin/` and the linker maps in `build/`.  The `.tap` cassette images are
+built by the helper scripts in `tools/` (plus `bas2tap` for the one-tape
+chain loaders); those scripts are not part of the repository, so a
+fresh clone builds binaries only.  The release tapes committed in `bin/`
+are ready to use as they are.
+
+With the helper scripts present, `make` also rebuilds every tape, and
+`make BAS2TAP=/path/to/bas2tap chain` rebuilds the one-tape chain and
+game loaders.
 
 This produces:
 
