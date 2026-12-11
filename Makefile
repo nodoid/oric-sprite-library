@@ -268,4 +268,7 @@ distclean: clean
 test: all
 	python3 tests/test_hires_composite.py
 
-.PHONY: all build chain clean distclean test
+bench: all
+	python3 tests/bench_hires_composite.py
+
+.PHONY: all build chain clean distclean test bench

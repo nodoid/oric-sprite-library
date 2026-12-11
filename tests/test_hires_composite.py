@@ -189,16 +189,28 @@ def main():
     check("y bound flag", flags & 2, 2)
     check("y bound screen", h.screen(0, 5), before)
 
-    # Background blocking: a solid byte under the old left margin must stop
-    # the move, even though the old sprite itself is ignored.
+    # Background blocking: a solid byte at the destination's right margin
+    # (outside the sprite's old rectangle) must stop the move.
     h.init()
-    h.m.memory[SCREEN + 20 * 40 + 0] = 0x7F
+    h.m.memory[SCREEN + 20 * 40 + 5] = 0x7F
     h.new(10, 20)
     h.draw()
-    before = h.screen(20, 5)
-    flags = h.move(1, 0)
+    before = h.screen(20, 9)
+    flags = h.move(6, 0)
     check("block flag", flags & 1, 1)
-    check("block screen", h.screen(20, 5), before)
+    check("block screen", h.screen(20, 9), before)
+
+    # Blocking on another sprite: sprite 1 at x=20 stops sprite 0's move.
+    h.init()
+    h.new(10, 20)
+    h.new(20, 20)
+    h.draw()
+    before0 = h.screen(20, 5)
+    before1 = h.screen(20, 5, 20)
+    flags = h.move(10, 0)
+    check("sprite block flag", flags & 1, 1)
+    check("sprite block screen0", h.screen(20, 5), before0)
+    check("sprite block screen1", h.screen(20, 5, 20), before1)
 
     print("PASS hires composite move")
     return 0

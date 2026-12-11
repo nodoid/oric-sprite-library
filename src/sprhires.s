@@ -433,6 +433,34 @@ sprh_jumps:
         adc     sprh_oldw
         sta     sprh_oldright
 
+        ; Record the old image's own ink per byte.  The destination check
+        ; masks these bits out, so the sprite does not block itself while
+        ; other sprites drawn over the old rectangle still do.
+        lda     sprh_shape_lo,x
+        sta     sprh_src
+        lda     sprh_shape_hi,x
+        sta     sprh_src+1
+        lda     sprh_ink,x
+        sta     sprh_oldmask
+        lda     #0
+        sta     sprh_i
+@mk:
+        lda     sprh_i
+        cmp     sprh_oldcnt
+        beq     @mkbg
+        jsr     sprh_shift_byte
+        ora     #$40
+        ldy     sprh_i
+        iny
+        sta     sprh_oldmask,y
+        inc     sprh_i
+        jmp     @mk
+@mkbg:
+        lda     sprh_bgink
+        ldy     sprh_oldcnt
+        iny
+        sta     sprh_oldmask,y
+
         ; Keep the old background: the draw below overwrites the undo buffer.
         jsr     sprh_undo_ptr
         lda     #0
@@ -1346,6 +1374,22 @@ sprh_shift5:
         beq     @nophase
         inc     sprh_cnt
 @nophase:
+
+        ; The shifted bitmap byte depends on the column, not the row, so
+        ; shift once per column instead of once per screen byte.
+        lda     #0
+        sta     sprh_i
+@mkpx:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        ora     #$40
+        ldy     sprh_i
+        sta     sprh_newmask,y
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
+        bne     @mkpx
+
         lda     #0
         sta     sprh_r
 @row:
@@ -1390,10 +1434,8 @@ sprh_shift5:
         lda     #0
         sta     sprh_i
 @px:
-        lda     sprh_i
-        jsr     sprh_shift_byte
-        ora     #$40
         ldy     sprh_i
+        lda     sprh_newmask,y
         sta     (sprh_dst),y
         inc     sprh_i
         lda     sprh_i
@@ -1403,14 +1445,6 @@ sprh_shift5:
         lda     sprh_bgink
         ldy     sprh_cnt
         sta     (sprh_dst),y
-
-        lda     sprh_src
-        clc
-        adc     sprh_w,x
-        sta     sprh_src
-        lda     sprh_src+1
-        adc     #0
-        sta     sprh_src+1
 
         lda     sprh_undo
         clc
@@ -1479,6 +1513,46 @@ sprh_shift5:
         beq     @nophase
         inc     sprh_cnt
 @nophase:
+
+        ; The shifted bitmap byte depends on the column, not the row, so
+        ; shift once per column instead of once per screen byte.  The same
+        ; pass builds the mask that hides the sprite's own old ink.
+        lda     #0
+        sta     sprh_i
+@mask:
+        lda     sprh_i
+        jsr     sprh_shift_byte
+        ora     #$40
+        ldy     sprh_i
+        sta     sprh_newmask,y
+
+        lda     #$FF
+        sta     sprh_tmp
+        lda     sprh_check_old
+        beq     @maskstore
+        lda     sprh_col
+        clc
+        adc     sprh_i
+        cmp     sprh_oldleft
+        bcc     @maskstore
+        cmp     sprh_oldright
+        bcs     @maskstore
+        sec
+        sbc     sprh_oldleft
+        tay
+        lda     sprh_oldmask,y
+        eor     #$FF
+        sta     sprh_tmp
+@maskstore:
+        ldy     sprh_i
+        lda     sprh_tmp
+        sta     sprh_ckmask,y
+
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
+        bne     @mask
+
         lda     #0
         sta     sprh_r
 @row:
@@ -1541,37 +1615,42 @@ sprh_shift5:
         jmp     @fail
 @rmok:
 
+        ; Rows outside the old rectangle must see the screen unaltered, so
+        ; sprh_p points at the neutral mask unless this row is inside it.
+        lda     #<sprh_ffmask
+        sta     sprh_p
+        lda     #>sprh_ffmask
+        sta     sprh_p+1
+        lda     sprh_check_old
+        beq     @rowmask
+        lda     sprh_ck_row
+        sec
+        sbc     sprh_oldy
+        bcc     @rowmask
+        cmp     sprh_h,x
+        bcs     @rowmask
+        lda     #<sprh_ckmask
+        sta     sprh_p
+        lda     #>sprh_ckmask
+        sta     sprh_p+1
+@rowmask:
+
         lda     #0
         sta     sprh_i
 @col:
-        lda     sprh_i
-        jsr     sprh_shift_byte
-        sta     sprh_tmp2
-        lda     sprh_col
-        clc
-        adc     sprh_i
-        sta     sprh_ck_col
         ldy     sprh_i
         lda     (sprh_dst),y
-        jsr     sprh_check_byte
+        and     (sprh_p),y
         and     #$60
         beq     @clear
         and     #$3F
-        and     sprh_tmp2
+        and     sprh_newmask,y
         bne     @fail
 @clear:
         inc     sprh_i
         lda     sprh_i
         cmp     sprh_cnt
         bne     @col
-
-        lda     sprh_src
-        clc
-        adc     sprh_w,x
-        sta     sprh_src
-        lda     sprh_src+1
-        adc     #0
-        sta     sprh_src+1
 
         inc     sprh_r
         lda     sprh_r
@@ -1587,8 +1666,9 @@ sprh_shift5:
 .endproc
 
 ; A = screen byte at sprh_ck_col/sprh_ck_row.  When sprh_check_old is set,
-; a coordinate inside the old rectangle returns the saved old background
-; instead, so a composite move does not block on its own image.
+; the sprite's own old ink is masked out of a coordinate inside the old
+; rectangle, so a composite move does not block on its own image but still
+; sees other sprites drawn over it.
 .proc sprh_check_byte
         sta     sprh_ck_val
         lda     sprh_check_old
@@ -1603,31 +1683,15 @@ sprh_shift5:
         bcc     @done
         sec
         sbc     sprh_oldy
-        beq     @norows
         cmp     sprh_h,x
         bcs     @done
-        sta     sprh_ck_tmp
-        lda     #0
-        sta     sprh_ck_off
-@mul:
-        lda     sprh_ck_off
-        clc
-        adc     sprh_oldw
-        sta     sprh_ck_off
-        dec     sprh_ck_tmp
-        bne     @mul
-        jmp     @addx
-@norows:
-        lda     #0
-        sta     sprh_ck_off
-@addx:
         lda     sprh_ck_col
         sec
         sbc     sprh_oldleft
-        clc
-        adc     sprh_ck_off
         tay
-        lda     sprh_oldundo,y
+        lda     sprh_oldmask,y
+        eor     #$FF
+        and     sprh_ck_val
         sta     sprh_ck_val
 @done:
         lda     sprh_ck_val
@@ -1693,8 +1757,10 @@ sprh_check_old: .byte 0
 sprh_ck_col:    .byte 0
 sprh_ck_row:    .byte 0
 sprh_ck_val:    .byte 0
-sprh_ck_tmp:    .byte 0
-sprh_ck_off:    .byte 0
+sprh_oldmask:   .res 9
+sprh_newmask:   .res 9
+sprh_ckmask:    .res 9
+sprh_ffmask:    .res 9, $FF
 sprh_oldundo:   .res 72
 sprh_nx:        .byte 0
 sprh_ny:        .byte 0

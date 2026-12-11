@@ -307,15 +307,18 @@ to `$BFDF`.
 
 For solid animation, `sprh_move_solid` draws the new image over the old
 one and restores only the old bytes the new image does not cover, so the
-sprite is never blank.  It checks the destination background like
-`sprh_move`, using the saved old background for the old rectangle so the
-sprite does not block itself.  The HIRES C demo uses it.  The
-`sprh_begin`/`sprh_end` pair is still available when a whole frame should
-be erased and redrawn together.
+sprite is never blank.  It checks the destination like `sprh_move`, but
+masks out the sprite's own old ink, so the sprite does not block itself
+while other sprites drawn over it still do.  The HIRES C demo uses it.
+The `sprh_begin`/`sprh_end` pair is still available when a whole frame
+should be erased and redrawn together.
 
-On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,400 cycles
-(~20 ms) and erasing them about 6,900 cycles; the six-phase pixel shift is
-unrolled.
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 12,000 cycles
+(~12 ms) and erasing them about 6,600 cycles; the six-phase pixel shift is
+unrolled and each bitmap byte is shifted once per sprite instead of once
+per screen row.  A composite move of one sprite costs about 19,000 cycles,
+roughly what erasing and redrawing the whole frame costs, but without the
+blank frame in between.
 
 ### Calling from BASIC
 
@@ -444,7 +447,8 @@ Verified with **Oricutron** on:
 
 `make test` runs the committed py65 regression test for the composite
 HIRES move: patterned backgrounds, every shift phase, the screen bounds
-and background blocking.
+and background blocking.  `make bench` prints the cycle counts the
+performance figures above come from.
 
 The import routines and demo were verified in py65 against the linked
 binaries: text records uploaded their glyphs under separate code runs, a
