@@ -257,6 +257,41 @@ def all_slots(sym):
             check("slot %d undo row %d" % (slot, r), got, [0x00] * width)
 
 
+def low_bounce(sym):
+    """Rows 128-199 must be reachable and clamp at the bottom, not at 127."""
+    h = Harness(sym)
+    h.init(0x00)
+    h.new(40, 130)
+    h.draw()
+
+    # Move up to row 0; every old row must be restored on the way.
+    for y in range(130, 0, -1):
+        flags = h.move(0, 0xFF)
+        check("low up flag y=%d" % y, flags & 2, 0)
+        row, lo, hi, _ = expected_row(40, 40, y - 1, 0x00)
+        check("low up screen y=%d" % (y - 1),
+              h.screen(y - 1, hi - lo, lo), row)
+        check("low up restore y=%d" % (y + H - 1),
+              h.screen(y + H - 1, hi - lo, lo), [0x00] * (hi - lo))
+    flags = h.move(0, 0xFF)
+    check("low top flag", flags & 2, 2)
+
+    # Move down through the low half and clamp at 200 - H.
+    h.init(0x00)
+    h.new(40, 130)
+    h.draw()
+    for y in range(130, 200 - H):
+        flags = h.move(0, 1)
+        check("low down flag y=%d" % y, flags & 2, 0)
+        row, lo, hi, _ = expected_row(40, 40, y + 1, 0x00)
+        check("low down screen y=%d" % (y + 1),
+              h.screen(y + 1, hi - lo, lo), row)
+        check("low down restore y=%d" % y,
+              h.screen(y, hi - lo, lo), [0x00] * (hi - lo))
+    flags = h.move(0, 1)
+    check("low bottom flag", flags & 2, 2)
+
+
 def redraw_matches_composite(sym):
     """The erase-everything frame must land on the same screen bytes, and
     the composite path must leave the real background in the undo buffer."""
@@ -406,6 +441,9 @@ def main():
 
     # Slots 4-7 must not wrap their 72-byte table offset.
     all_slots(sym)
+
+    # Rows 128-199 must be reachable and clamp at the bottom.
+    low_bounce(sym)
 
     # The erase-everything frame must agree with the composite move.
     redraw_matches_composite(sym)

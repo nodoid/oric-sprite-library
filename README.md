@@ -174,9 +174,14 @@ oricutron -m atmos -t bin/sprchain.tap --turbotape on
 ```
 
 The loader source is `src/chain.bas`.  It can front any collection and
-program pair, and the same pattern works for your own saves.  `make chain`
-builds the tapes with `tools/mkbas.py`; if OSDK `bas2tap` is installed it
-is used instead:
+program pair, and the same pattern works for your own saves.  The loader
+zeroes the ROM's autorun and language flags (`$02AD`/`$02AE`) before its
+`CLOAD""` calls: the ROM's `CLOAD` rejects a load while the loader's own
+header has left them set.  In Oricutron, if the tape is inserted with
+`-t`, the emulator auto-types `CLOAD""`; if that is not recognised, paste
+`CLOAD""` into the window (F12) and press Return.  `make chain` builds
+the tapes with `tools/mkbas.py`; if OSDK `bas2tap` is installed it is used
+instead:
 
 ```sh
 make BAS2TAP=/path/to/bas2tap chain
@@ -411,6 +416,10 @@ HIRES crossing example (`bin/sprcross.tap`):
 
 ![HIRES crossing example](shots/sprcross.png)
 
+HIRES low-screen demo (`bin/sprlow.tap`):
+
+![HIRES low-screen demo](shots/sprlow.png)
+
 BASIC binding (`bin/sprbasic.tap` driven from BASIC):
 
 ![BASIC binding](shots/sprbasic.png)
@@ -427,7 +436,7 @@ CALL 38915 : CALL 38924 : CALL 38927
 
 ### Capturing the screenshots
 
-All four are captures of the Oricutron window, cropped to the display
+All five are captures of the Oricutron window, cropped to the display
 area and scaled 2x with nearest-neighbour.  Mount the tape and let it
 autorun:
 
@@ -469,7 +478,7 @@ and hold Return for a few frames.
 The text demo binary is 2816 bytes, the HIRES demo is 5888 bytes, the
 mode-switch demo is 8192 bytes, the import demo is 6912 bytes, the game
 is 7936 bytes and the low-screen demo is 5888 bytes.  The import tapes are
-7862 bytes, the chain tapes 8001 bytes and the game tapes 9024 bytes.  The
+7862 bytes, the chain tapes 8021 bytes and the game tapes 9044 bytes.  The
 mode-switch, import and game binaries are larger because they link both
 backends; the mode-switch demo also keeps a 768-byte copy of the text
 charset.
@@ -508,8 +517,11 @@ the chain tapes were checked to hold the BASIC loader, the collection and
 the autorun program in that order.
 
 The four one-tape chain/game tapes were then run end-to-end in Oricutron:
-a single `CLOAD` loaded the BASIC loader, which loaded the collection at
-`$9C00` and then the autorun viewer or game at `$0500`.  That run exposed a
+`CLOAD""` pasted at the prompt loaded the BASIC loader, which cleared the
+ROM's autorun/language flags, loaded the collection at `$9C00` and then
+the autorun viewer or game at `$0500`.  Oricutron's `-t` autoload types
+`CLOAD""` itself, but on this build the double quotes do not reach the
+Oric, so the paste is the reliable path.  That run exposed a
 top-edge wrap where moving up from `y=0` produced `y=255`; both backends
 now reject the wrapped coordinate, and py65 regression checks cover the
 top edge.  A final run held the right arrow from boot: the HIRES player

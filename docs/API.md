@@ -1035,8 +1035,11 @@ load its file first and then load the viewer from `bin/sprimport.tap`.
 `bin/sprchain.tap` and `bin/sprchain_text.tap` put a BASIC loader before
 the sample and the viewer.  The loader runs `CLOAD""` twice, so one
 `CLOAD""` loads the collection at `$9C00`, then the viewer at `$0500` and
-starts it.  `bin/sprgame.tap` and `bin/sprgame_text.tap` use the same
-loader for the example game; `bin/sprgame.bin` is its 7936-byte code.
+starts it.  The loader clears `$02AD`/`$02AE` before its `CLOAD""` calls;
+the ROM's `CLOAD` prints `SYNTAX ERROR` if the loader's own header has
+left those autorun/language flags set.  `bin/sprgame.tap` and
+`bin/sprgame_text.tap` use the same loader for the example game;
+`bin/sprgame.bin` is its 7936-byte code.
 The game keeps the current score in the HIRES HUD columns 0–2 and the best
 score in columns 4–6; collected items are moved with `spr_setpos` rather
 than deleted, and a completed round is reset by repositioning sprites.
@@ -1107,10 +1110,14 @@ ROMs:
 - **C bindings in Oricutron**: a static C test linked with `sprlib.o`,
   `sprbasic.o` and `sprlib_c.o` loaded from tape on an Atmos with
   `CLOAD""` and drew both sprites with the expected inks.
-- **Chain and game tapes in Oricutron**: each one-tape build loaded its
-  BASIC loader with one `CLOAD`, then the collection and the autorun
-  viewer or game.  The run exposed a `y=0` upward-move wrap in both
-  backends (`255 + h` passed the old bounds test); `spr_check`,
+- **Chain and game tapes in Oricutron**: `CLOAD""` pasted at the prompt
+  loaded the BASIC loader, then the collection and the autorun viewer or
+  game.  The loader zeros `$02AD`/`$02AE` first, because the ROM's
+  `CLOAD` prints `SYNTAX ERROR` while the loader's own header has left
+  those autorun/language flags set; Oricutron's `-t` autoload did not
+  reliably type the quotes on this build.  The run exposed a `y=0`
+  upward-move wrap in both backends (`255 + h` passed the old bounds test);
+  `spr_check`,
   `sprh_check`, `spr_setpos` and `sprh_setpos` now reject it, with py65
   regression checks for the top edge.
 
