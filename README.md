@@ -45,6 +45,8 @@ page-aligned undo buffer) and 8 further zero-page bytes.
 - Rectangle collision detection between any two sprites (`spr_touch`).
 - Save-under/restore drawing: sprites overlap correctly, and the
   background is restored when they move.
+- Callable from Oric BASIC (`CALL` with a `POKE` parameter block) and from
+  C (cc65), as well as from assembly.
 - No ROM calls, no DOS dependency, no interrupts required.
 
 ## Quick start
@@ -84,6 +86,11 @@ This produces:
 | `bin/sprgame.tap` | One-tape chain loader + HIRES sample + game |
 | `bin/sprgame_text.tap` | One-tape chain loader + text sample + game |
 | `bin/sprgame.bin` | Raw game binary, load at `$0500` with a collection at `$9C00` |
+| `bin/sprbasic.tap` | Text library + BASIC bridge tape (`SPRCODE`, loads at `$9800`, no autorun) |
+| `bin/sprbasic.bin` | Raw BASIC module, load at `$9800` |
+| `bin/sprbasic_demo.tap` | BASIC demo + module (needs `bas2tap`) |
+| `bin/sprcdemo.tap` | C example tape, autorun at `$0500` |
+| `bin/sprcdemo.bin` | Raw C example binary, load at `$0500` |
 | `build/sprdemo.map` | Text demo linker map (addresses and sizes) |
 | `build/sprhires.map` | HIRES demo linker map |
 | `build/sprswitch.map` | Mode-switch demo linker map |
@@ -294,6 +301,57 @@ ship_def:
 blank pixel bytes.  To return to text later, write `SPRH_TEXTMODE` (`$1A`)
 to `$BFDF`.
 
+### Calling from BASIC
+
+`make` also builds the text library with a BASIC bridge.  The module loads
+at `$9800`–`$9FFF`, the free 2K block above the BASIC program area, and is
+driven with `CALL` and `POKE`: the inputs live in a parameter block and
+every result is left in a status byte.
+
+```basic
+10 HIMEM 37632 : REM $9300: reserve $9300-$9FFF
+20 CLOAD""     : REM load SPRCODE (bin/sprbasic.tap)
+30 CALL 38912  : REM sprb_init
+40 POKE 38978,10 : POKE 38979,12 : POKE 38980,2 : POKE 38981,2
+50 POKE 38982,3
+60 POKE 38983,96 : POKE 38984,97 : POKE 38985,98 : POKE 38986,99
+70 CALL 38915 : IF PEEK(39003)=255 THEN PRINT "SPRITE ERROR" : END
+80 CALL 38924 : CALL 38927
+```
+
+The per-entry addresses and the whole parameter block are tabulated in
+[docs/API.md](docs/API.md#calling-from-basic).  `src/sprbasic.bas` is a
+two-sprite demo; with `bas2tap` present, `make` builds it into
+`bin/sprbasic_demo.tap`, which loads the module itself with `CLOAD""`.
+
+### Calling from C
+
+`src/sprlib.h` and `src/sprhires.h` declare the same routines for C.
+Link `sprlib.o`, `sprbasic.o` and `sprlib_c.o`, plus `sprhires.o`,
+`sprhb.o` and `sprhires_c.o` for HIRES.  `src/oric_c.cfg` is a ready cc65
+configuration that places the program at `$0500`, aligns the undo buffers
+and moves the cc65 runtime zero page clear of the library's:
+
+```c
+#include "sprlib.h"
+
+static const unsigned char ship[] = { 10, 12, 2, 2, 3,
+                                      0x60, 0x61, 0x62, 0x63 };
+
+void main(void)
+{
+    unsigned char slot;
+    spr_init();
+    slot = spr_new(ship);
+    /* spr_begin(); move; spr_end(); ... */
+}
+```
+
+`make` builds `src/demo_c.c` into `bin/sprcdemo.bin` and
+`bin/sprcdemo.tap`.  See
+[docs/API.md](docs/API.md#calling-from-c) for the contracts and the
+linker requirements.
+
 See **[docs/API.md](docs/API.md)** for every routine's entry and exit
 registers, the sprite definition format, colour/attribute rules, collision
 semantics and limitations.
@@ -307,6 +365,8 @@ semantics and limitations.
 | Text slot state | 83 bytes |
 | Text undo buffer (`SPRTAB`, page aligned) | 256 bytes |
 | **Text total** | **1554 bytes** |
+| BASIC bridge (jump table, parameter block, wrappers) | 247 bytes |
+| **BASIC module at `$9800` (text library + bridge, padded to 2K)** | **2048 bytes** |
 | Text zero page (`$F0`–`$F7`) | 8 bytes |
 | HIRES code and direction tables (including jump table) | 1445 bytes |
 | HIRES slot state | 96 bytes |
@@ -356,6 +416,16 @@ top edge.  A final run held the right arrow from boot: the HIRES player
 reached the right boundary (`x=216`), collisions raised the best score to
 3, and the HUD showed the reset current score with best `003`.
 
+The BASIC and C bindings were checked in py65 against the linked binaries:
+all thirteen BASIC entries (including pointer-based `sprb_newat`), the
+parameter block, the `SPRCODE` tape header, and the text and HIRES C
+wrappers were exercised, and the sprites they drew were read back from
+screen memory.  The C wrappers were also run in Oricutron 1.2 on an Atmos:
+a static test linked from the same objects loaded with `CLOAD""` and drew
+both sprites with the expected inks.  The BASIC demo `src/sprbasic.bas` was
+not run in Oricutron (it needs `bas2tap`), and the BASIC module was not
+driven from BASIC in the emulator.
+
 Oricutron was built from its WIP source and driven with a local screen-dump
 and key-injection hook.  The hooks are test scaffolding only; the demo and
 library contain no Oricutron dependencies.
@@ -378,6 +448,16 @@ src/demo_import.s editor-collection import and animation demo
 src/game.s       example game using a designer collection
 src/chain.bas    BASIC two-file chain loader for the one-tape demos
 src/oric.cfg     ld65 configuration (code at $0500, page-aligned undo)
+src/sprbasic.s   BASIC/C parameter block, jump table and wrappers
+src/sprbasic.cfg ld65 configuration for the BASIC module at $9800
+src/sprbasic.bas BASIC demo (two bouncing sprites)
+src/sprlib.h     C interface for the text library
+src/sprlib_c.c   C wrappers for the text library
+src/sprhires.h   C interface for the HIRES module
+src/sprhires_c.c C wrappers for the HIRES module
+src/sprhb.s      HIRES bridge for the C wrappers
+src/demo_c.c     C example
+src/oric_c.cfg   ld65 configuration for C programs at $0500
 Makefile         build all tapes and raw binaries
 bin/             release demo binaries
 docs/API.md      complete developer interface

@@ -1,5 +1,6 @@
 CA65    ?= ca65
 LD65    ?= ld65
+CL65    ?= cl65
 PYTHON  ?= python3
 BAS2TAP ?= bas2tap
 BAS2TAP_FOUND := $(shell command -v $(BAS2TAP) 2>/dev/null)
@@ -39,6 +40,14 @@ CHBIN   = bin/sprchain.tap
 CHTBIN  = bin/sprchain_text.tap
 CHAINLOAD = build/chain.tap
 
+# BASIC and C bindings
+BCBRAW  = build/sprbasic.bin
+BCBREL  = bin/sprbasic.bin
+BCBTAP  = bin/sprbasic.tap
+CBIN    = bin/sprcdemo.bin
+CTAP    = bin/sprcdemo.tap
+BASDEMO = bin/sprbasic_demo.tap
+
 # Tape images are built by the helper scripts in tools/, which are not part of
 # the repository.  Without them only the raw binaries and linker maps are built.
 TOOLS_FOUND := $(wildcard tools/mktap.py tools/mksample.py)
@@ -49,15 +58,16 @@ TAPES =
 CHAIN_TAPES =
 $(info tools/ not found: building raw binaries only, prebuilt tapes are in bin/)
 else
-TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN)
+TAPES = $(BIN) $(HBIN) $(SBIN) $(IBIN) $(ITBIN) $(BCBTAP) $(CTAP)
 ifeq ($(BAS2TAP_FOUND),)
 CHAIN_TAPES =
 else
-CHAIN_TAPES = $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN)
+CHAIN_TAPES = $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN) $(BASDEMO)
 endif
 endif
 
 all: $(RELBIN) $(HRELBIN) $(SRELBIN) $(IRELBIN) $(GRELBIN) \
+     $(BCBREL) $(CBIN) build/sprhires_c.o build/sprhb.o \
      $(TAPES) $(CHAIN_TAPES)
 
 build:
@@ -181,6 +191,52 @@ $(GRELBIN): $(GRAW)
 	@mkdir -p bin
 	cp $< $@
 
+# --- BASIC and C bindings -------------------------------------------------
+
+build/sprbasic.o: src/sprbasic.s src/sprlib.inc | build
+	$(CA65) -I src -o $@ $<
+
+# Text library plus the parameter-block bridge, linked for $9800-$9FFF.
+$(BCBRAW): build/sprlib.o build/sprbasic.o src/sprbasic.cfg
+	$(LD65) -C src/sprbasic.cfg -m build/sprbasic.map -o $@ build/sprlib.o build/sprbasic.o
+
+$(BCBTAP): $(BCBRAW) tools/mktap.py
+	@mkdir -p bin
+	$(PYTHON) tools/mktap.py $(BCBRAW) $@ 0x9800 SPRCODE 0
+
+$(BCBREL): $(BCBRAW)
+	@mkdir -p bin
+	cp $< $@
+
+build/sprlib_c.o: src/sprlib_c.c src/sprlib.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+build/sprhires_c.o: src/sprhires_c.c src/sprhires.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+build/sprhb.o: src/sprhb.s src/sprhires.inc | build
+	$(CA65) -I src -o $@ $<
+
+build/demo_c.o: src/demo_c.c src/sprlib.h | build
+	$(CL65) -t atmos -O -I src -c -o $@ $<
+
+$(CBIN): build/demo_c.o build/sprlib.o build/sprbasic.o build/sprlib_c.o src/oric_c.cfg
+	@mkdir -p bin
+	$(CL65) -t atmos -O -C src/oric_c.cfg -m build/sprcdemo.map -o build/sprcdemo.bin build/demo_c.o build/sprlib.o build/sprbasic.o build/sprlib_c.o
+	cp build/sprcdemo.bin $@
+
+$(CTAP): $(CBIN) tools/mktap.py
+	@mkdir -p bin
+	$(PYTHON) tools/mktap.py $(CBIN) $@ 0x0500 SPRCDEMO
+
+build/sprbasic_loader.tap: src/sprbasic.bas
+	@mkdir -p build
+	$(BAS2TAP) -b2t1 $< $@
+
+$(BASDEMO): build/sprbasic_loader.tap $(BCBTAP)
+	@mkdir -p bin
+	cat $< $(BCBTAP) > $@
+
 chain: $(CHBIN) $(CHTBIN) $(GBIN) $(GTBIN)
 
 clean:
@@ -189,6 +245,6 @@ clean:
 distclean: clean
 	rm -f $(BIN) $(RELBIN) $(HBIN) $(HRELBIN) $(SBIN) $(SRELBIN) \
 	$(IBIN) $(ITBIN) $(IRELBIN) $(GBIN) $(GTBIN) $(GRELBIN) \
-	$(CHBIN) $(CHTBIN)
+	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(BASDEMO)
 
 .PHONY: all build chain clean distclean

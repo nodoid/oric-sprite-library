@@ -22,6 +22,8 @@ Tested with cc65 2.19 (`ca65`/`ld65`), on Oricutron 1.2 WIP rev `002279f`
 - [HIRES module](#hires-module)
 - [Memory and linker requirements](#memory-and-linker-requirements)
 - [Jump table](#jump-table)
+- [Calling from BASIC](#calling-from-basic)
+- [Calling from C](#calling-from-c)
 - [Loading the demo](#loading-the-demo)
 - [Limitations](#limitations)
 - [Verification](#verification)
@@ -698,6 +700,169 @@ offset  routine
 
 The supplied HIRES build places it at `$07AD` (code then runs to `$0D51`).
 
+## Calling from BASIC
+
+BASIC has `CALL` but cannot pass registers, so the text library is reached
+through a parameter block: POKE the inputs, CALL an entry and PEEK the
+result.  The bridge is text-mode only, because BASIC itself uses the text
+screen.  The HIRES backend is available from C, not from BASIC.
+
+`make` builds the module as `bin/sprbasic.bin` (2048 bytes) and as the
+autorun-off tape `bin/sprbasic.tap` (`SPRCODE`).  The module occupies
+`$9800`–`$9FFF`, the free 2K block above the BASIC program area and below
+the HIRES screen.  Lower `HIMEM` before loading it:
+
+```basic
+10 HIMEM 37632 : REM $9300: reserve $9300-$9FFF
+20 CLOAD""     : REM load SPRCODE
+30 CALL 38912  : REM sprb_init ($9800)
+```
+
+`HIMEM 37888` (`$9400`) is enough for the module alone; the lower value
+leaves `$9300`–`$97FF` for definition blocks or a designer collection.
+The addresses below are fixed by `src/sprbasic.cfg`; relinking with that
+configuration keeps them.  Oric-1 BASIC does not accept hexadecimal
+`POKE` addresses, so the tables give decimal values.
+
+### BASIC entry points
+
+| Address | Decimal | Routine | Inputs | Status |
+| --- | --- | --- | --- | --- |
+| `$9800` | 38912 | `sprb_init` | — | — |
+| `$9803` | 38915 | `sprb_new` | fixed definition at `$9842` | slot or `$FF` |
+| `$9806` | 38918 | `sprb_load` | pointer at `$985C` | slot or `$FF` |
+| `$9809` | 38921 | `sprb_delete` | `slot` | — |
+| `$980C` | 38924 | `sprb_begin` | — | — |
+| `$980F` | 38927 | `sprb_end` | — | — |
+| `$9812` | 38930 | `sprb_move` | `slot`, `dx`, `dy` | collision flags |
+| `$9815` | 38933 | `sprb_move_dir` | `slot`, `dir` | collision flags |
+| `$9818` | 38936 | `sprb_setpos` | `slot`, `x`, `y` | 1 valid, 0 invalid |
+| `$981B` | 38939 | `sprb_colour` | `slot`, `ink` | masked ink |
+| `$981E` | 38942 | `sprb_touch` | `slot`, `slot2` | 1 overlap, 0 no |
+| `$9821` | 38945 | `sprb_glyph` | `code`, glyph at `$985E` | — |
+| `$9824` | 38948 | `sprb_newat` | pointer at `$985C` | slot or `$FF` |
+
+Every entry stores its byte result in `sprb_status` (`PEEK(39003)`); BASIC
+cannot read the accumulator.  `sprb_new` uses the fixed definition block,
+`sprb_newat` uses the address in the pointer, so several sprites can keep
+their definitions in reserved memory.
+
+### BASIC parameter block
+
+| Address | Decimal | Symbol | Use |
+| --- | --- | --- | --- |
+| `$9840` | 38976 | `slot` | slot for single-slot calls |
+| `$9841` | 38977 | `slot2` | second slot for `sprb_touch` |
+| `$9842` | 38978 | `x` | definition X, and `setpos` X |
+| `$9843` | 38979 | `y` | definition Y, and `setpos` Y |
+| `$9844` | 38980 | `w` | width in cells |
+| `$9845` | 38981 | `h` | height in cells |
+| `$9846` | 38982 | `ink` | definition ink, and `colour` ink |
+| `$9847` | 38983 | `shape` | 16 bytes of screen codes (`$9847`–`$9856`) |
+| `$9857` | 38999 | `dir` | direction 0–7 |
+| `$9858` | 39000 | `dx` | X delta, 255 means -1 |
+| `$9859` | 39001 | `dy` | Y delta, 255 means -1 |
+| `$985A` | 39002 | `code` | screen code for `sprb_glyph` |
+| `$985B` | 39003 | `status` | result of the last call |
+| `$985C` | 39004 | `ptr` | 16-bit address, low byte first |
+| `$985E` | 39006 | `glyphbuf` | eight glyph bytes (`$985E`–`$9865`) |
+
+`x`, `y` and `shape` form the definition block used by `sprb_new`: POKE
+`x,y,w,h,ink` into `$9842`–`$9846` and the `w*h` codes after them.  The
+library keeps a pointer to those shape bytes, so this one buffer describes
+one sprite; build further blocks in reserved memory and use `sprb_newat`.
+Bounds are `1 <= x`, `x+w <= 39`, `y+h <= 28`, `w` and `h` 1–4, ink 0–7.
+
+A complete bounce, one sprite:
+
+```basic
+10 HIMEM 37632 : CLOAD"" : CALL 38912
+20 POKE 38978,10 : POKE 38979,12 : POKE 38980,2 : POKE 38981,2 : POKE 38982,3
+30 POKE 38983,96 : POKE 38984,97 : POKE 38985,98 : POKE 38986,99
+40 CALL 38915 : S=PEEK(39003)
+50 D=1
+60 CALL 38924 : REM begin
+70 POKE 38976,S : POKE 39000,D : POKE 39001,0
+80 CALL 38930 : F=PEEK(39003)
+90 CALL 38927 : REM end
+100 IF F AND 1 THEN D=256-D
+110 GOTO 60
+```
+
+Use one `sprb_begin`/`sprb_end` pair per frame, exactly as the assembly
+frame model: move and test collisions between them.  `sprb_load` takes a
+designer record (`DOKE 39004,address` first) and must not be pointed at the
+module's own `$9800`–`$9FFF`.
+
+`src/sprbasic.bas` is a two-sprite demo.  With `bas2tap` and the tape
+helper scripts present, `make` builds it into `bin/sprbasic_demo.tap`: the
+demo program comes first and `SPRCODE` second, so its `CLOAD""` loads the
+module.
+
+## Calling from C
+
+`src/sprlib.h` declares the C interface for the text library and
+`src/sprhires.h` the HIRES one; `src/sprlib_c.c` and `src/sprhires_c.c`
+implement them on top of the same parameter block, so the C compiler does
+all argument handling.  Function names, arguments, results and the frame
+model match the assembly API.  Link the library, the bridge and the
+wrappers:
+
+```
+sprlib.o    sprbasic.o    sprlib_c.o      text
+sprhires.o  sprhb.o       sprhires_c.o    HIRES, optional
+```
+
+```c
+#include "sprlib.h"
+
+static const unsigned char ship[] = {
+    10, 12, 2, 2, 3,             /* x, y, w, h, ink */
+    0x60, 0x61, 0x62, 0x63       /* screen codes */
+};
+
+void main(void)
+{
+    unsigned char slot, hit;
+    signed char dx = 1, dy = 1;
+
+    spr_init();
+    slot = spr_new(ship);
+    for (;;) {
+        spr_begin();
+        hit = spr_move(slot, dx, dy);
+        if (hit & SPR_BLOCKX) dx = -dx;
+        if (hit & SPR_BLOCKY) dy = -dy;
+        spr_end();
+    }
+}
+```
+
+`make` builds this example as `bin/sprcdemo.bin` and the autorunning tape
+`bin/sprcdemo.tap`, both at `$0500`.  Compile the wrappers with cc65:
+
+```sh
+cl65 -t atmos -O -I src -c -o sprlib_c.o src/sprlib_c.c
+```
+
+`src/oric_c.cfg` is a ready linker configuration for a raw program at
+`$0500` with the page-aligned `SPRTAB` and `SPRHTAB` segments.  Use it
+with `cl65 -t atmos -C src/oric_c.cfg` (or copy the two segment lines into
+your own configuration).
+
+One zero-page conflict needs care: the cc65 `atmos`/`telestrat` runtime
+reserves `$E2`–`$FB`, which overlaps the library's `$F0`–`$F7` (text) and
+`$E8`–`$EF` (HIRES).  `src/oric_c.cfg` moves the runtime to `$B6`–`$CF`,
+leaving `$D0`–`$FF` to the library.  With another configuration, move one
+of the two instead — either the runtime's `ZP` memory area or, by
+assembling the library with a different `SPR_ZP`/`SPRH_ZP`, the library's.
+
+The wrappers are written in C and use `SPR_FASTCALL` (`__fastcall__` on
+cc65, `__fastcall` otherwise); they contain no C-stack arithmetic, so any
+6502 C compiler that generates the `_`-prefixed names used by the bridge
+and supplies a `SPR_FASTCALL` definition can link them.  Tested with cc65
+2.18 and `-t atmos`.
+
 ## Loading the demo
 
 `bin/sprdemo.tap` is a standard Oric machine-code tape:
@@ -806,6 +971,13 @@ ROMs:
   collection under separate code runs and rejected a run past `$7F`;
   `sprh_load` accepted a HIRES record and rejected an oversized one.  The
   import demo ran against both sample collections and drew every record.
+- **Binding checks in py65**: every entry in the `SPRCODE` jump table
+  (including `sprb_newat`), the parameter block, the tape header, and the
+  text and HIRES C wrappers were exercised from the linked binaries, with
+  the sprites they drew read back from screen memory.
+- **C bindings in Oricutron**: a static C test linked with `sprlib.o`,
+  `sprbasic.o` and `sprlib_c.o` loaded from tape on an Atmos with
+  `CLOAD""` and drew both sprites with the expected inks.
 - **Chain and game tapes in Oricutron**: each one-tape build loaded its
   BASIC loader with one `CLOAD`, then the collection and the autorun
   viewer or game.  The run exposed a `y=0` upward-move wrap in both
