@@ -261,6 +261,7 @@ sprh_jumps:
 .proc sprh_move
         lda     #0
         sta     sprh_flags_tmp
+        sta     sprh_check_old
 
         lda     sprh_dx
         beq     @tryy
@@ -309,7 +310,8 @@ sprh_jumps:
 ;   out: A = collision flags
 ; Composite move: draws the new image over the old one, then restores only
 ; the old bytes the new image does not cover, so the sprite is never blank.
-; Bounds-only: it does not test the background for blocking.
+; Checks the destination background like sprh_move, using the saved old
+; background for the old rectangle so the sprite does not block itself.
 ; ---------------------------------------------------------------------------
 .proc sprh_move_solid
         stx     sprh_slot
@@ -431,6 +433,73 @@ sprh_jumps:
         adc     sprh_oldw
         sta     sprh_oldright
 
+        ; Keep the old background: the draw below overwrites the undo buffer.
+        jsr     sprh_undo_ptr
+        lda     #0
+        sta     sprh_tmp2
+        lda     sprh_h,x
+        sta     sprh_tmp
+@mul:
+        lda     sprh_tmp2
+        clc
+        adc     sprh_oldw
+        sta     sprh_tmp2
+        dec     sprh_tmp
+        bne     @mul
+        ldy     #0
+@copyold:
+        lda     (sprh_undo),y
+        sta     sprh_oldundo,y
+        iny
+        cpy     sprh_tmp2
+        bne     @copyold
+
+        ; Check the destination against the background.  The saved old
+        ; background stands in for the old rectangle, so the sprite does
+        ; not block itself.
+        lda     #1
+        sta     sprh_check_old
+        lda     sprh_dx
+        beq     @checky
+        lda     sprh_newx
+        sta     sprh_nx
+        lda     sprh_oldy
+        sta     sprh_ny
+        jsr     sprh_check
+        bcs     @xok
+        lda     sprh_oldx
+        sta     sprh_newx
+        lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKX
+        sta     sprh_flags_tmp
+@xok:
+@checky:
+        lda     sprh_dy
+        beq     @checks_done
+        lda     sprh_newy
+        sta     sprh_ny
+        lda     sprh_newx
+        sta     sprh_nx
+        jsr     sprh_check
+        bcs     @yok
+        lda     sprh_oldy
+        sta     sprh_newy
+        lda     sprh_flags_tmp
+        ora     #SPRH_BLOCKY
+        sta     sprh_flags_tmp
+@yok:
+@checks_done:
+        lda     #0
+        sta     sprh_check_old
+        lda     sprh_newx
+        cmp     sprh_oldx
+        bne     @moved2
+        lda     sprh_newy
+        cmp     sprh_oldy
+        bne     @moved2
+        lda     sprh_flags_tmp
+        rts
+@moved2:
         ; New rectangle geometry.
         lda     sprh_newx
         jsr     sprh_div6
@@ -455,27 +524,6 @@ sprh_jumps:
         clc
         adc     sprh_neww
         sta     sprh_newright
-
-        ; Keep the old background: the draw below overwrites the undo buffer.
-        jsr     sprh_undo_ptr
-        lda     #0
-        sta     sprh_tmp2
-        lda     sprh_h,x
-        sta     sprh_tmp
-@mul:
-        lda     sprh_tmp2
-        clc
-        adc     sprh_oldw
-        sta     sprh_tmp2
-        dec     sprh_tmp
-        bne     @mul
-        ldy     #0
-@copyold:
-        lda     (sprh_undo),y
-        sta     sprh_oldundo,y
-        iny
-        cpy     sprh_tmp2
-        bne     @copyold
 
         ; Draw the new image over the old one.
         lda     sprh_newx
@@ -791,12 +839,49 @@ sprh_jumps:
         sta     sprh_rc_r
 @row:
         ldy     #0
-@col:
         lda     (sprh_src),y
         sta     (sprh_dst),y
         iny
         cpy     sprh_rc_cols
-        bne     @col
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+        iny
+        cpy     sprh_rc_cols
+        beq     @next
+        lda     (sprh_src),y
+        sta     (sprh_dst),y
+@next:
         lda     sprh_src
         clc
         adc     sprh_rc_srcstride
@@ -1409,6 +1494,11 @@ sprh_shift5:
         adc     #0
         sta     sprh_dst+1
 
+        lda     sprh_ny
+        clc
+        adc     sprh_r
+        sta     sprh_ck_row
+
         ; The ink cell on the left and the restore cell on the right are
         ; overwritten by drawing, so a destination whose margins contain
         ; solid background would destroy it.  Treat those cells as solid.
@@ -1420,20 +1510,32 @@ sprh_shift5:
         sbc     #0
         sta     sprh_p+1
 
+        lda     sprh_col
+        sec
+        sbc     #1
+        sta     sprh_ck_col
         ldy     #0
         lda     (sprh_p),y
+        jsr     sprh_check_byte
         and     #$60
         beq     @lmok
         lda     (sprh_p),y
+        jsr     sprh_check_byte
         and     #$3F
         beq     @lmok
         jmp     @fail
 @lmok:
+        lda     sprh_col
+        clc
+        adc     sprh_cnt
+        sta     sprh_ck_col
         ldy     sprh_cnt
         lda     (sprh_dst),y
+        jsr     sprh_check_byte
         and     #$60
         beq     @rmok
         lda     (sprh_dst),y
+        jsr     sprh_check_byte
         and     #$3F
         beq     @rmok
         jmp     @fail
@@ -1445,8 +1547,13 @@ sprh_shift5:
         lda     sprh_i
         jsr     sprh_shift_byte
         sta     sprh_tmp2
+        lda     sprh_col
+        clc
+        adc     sprh_i
+        sta     sprh_ck_col
         ldy     sprh_i
         lda     (sprh_dst),y
+        jsr     sprh_check_byte
         and     #$60
         beq     @clear
         and     #$3F
@@ -1476,6 +1583,54 @@ sprh_shift5:
         rts
 @fail:
         clc
+        rts
+.endproc
+
+; A = screen byte at sprh_ck_col/sprh_ck_row.  When sprh_check_old is set,
+; a coordinate inside the old rectangle returns the saved old background
+; instead, so a composite move does not block on its own image.
+.proc sprh_check_byte
+        sta     sprh_ck_val
+        lda     sprh_check_old
+        beq     @done
+        lda     sprh_ck_col
+        cmp     sprh_oldleft
+        bcc     @done
+        cmp     sprh_oldright
+        bcs     @done
+        lda     sprh_ck_row
+        cmp     sprh_oldy
+        bcc     @done
+        sec
+        sbc     sprh_oldy
+        beq     @norows
+        cmp     sprh_h,x
+        bcs     @done
+        sta     sprh_ck_tmp
+        lda     #0
+        sta     sprh_ck_off
+@mul:
+        lda     sprh_ck_off
+        clc
+        adc     sprh_oldw
+        sta     sprh_ck_off
+        dec     sprh_ck_tmp
+        bne     @mul
+        jmp     @addx
+@norows:
+        lda     #0
+        sta     sprh_ck_off
+@addx:
+        lda     sprh_ck_col
+        sec
+        sbc     sprh_oldleft
+        clc
+        adc     sprh_ck_off
+        tay
+        lda     sprh_oldundo,y
+        sta     sprh_ck_val
+@done:
+        lda     sprh_ck_val
         rts
 .endproc
 
@@ -1534,6 +1689,12 @@ sprh_rc_off:    .byte 0
 sprh_rc_off2:   .byte 0
 sprh_rc_srcstride: .byte 0
 sprh_rc_dststride: .byte 0
+sprh_check_old: .byte 0
+sprh_ck_col:    .byte 0
+sprh_ck_row:    .byte 0
+sprh_ck_val:    .byte 0
+sprh_ck_tmp:    .byte 0
+sprh_ck_off:    .byte 0
 sprh_oldundo:   .res 72
 sprh_nx:        .byte 0
 sprh_ny:        .byte 0

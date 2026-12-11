@@ -265,4 +265,7 @@ distclean: clean
 	$(IBIN) $(ITBIN) $(IRELBIN) $(GBIN) $(GTBIN) $(GRELBIN) \
 	$(CHBIN) $(CHTBIN) $(BCBREL) $(BCBTAP) $(CBIN) $(CTAP) $(HCDEMO) $(HCTAP) $(BASDEMO)
 
-.PHONY: all build chain clean distclean
+test: all
+	python3 tests/test_hires_composite.py
+
+.PHONY: all build chain clean distclean test

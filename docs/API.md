@@ -842,9 +842,10 @@ still referenced and must stay resident.
 
 `sprh_move_solid` is the HIRES-only alternative to the begin/move/end
 cycle: it draws the new image over the old one and restores only the old
-bytes the new image does not cover, so the sprite is never blank.  It is
-bounds-only: it does not test the background for blocking.  The HIRES demo
-uses it.
+bytes the new image does not cover, so the sprite is never blank.  It
+checks the destination background like `sprh_move`, using the saved old
+background for the old rectangle so the sprite does not block itself.  The
+HIRES demo uses it.
 
 ```c
 #include "sprlib.h"

@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Regression test for the composite HIRES move.
+
+Runs bin/sprcdemoh.bin in py65 and checks sprh_move_solid against a
+patterned background: horizontal/vertical moves, every shift phase, the
+screen bounds, and background blocking.  Requires py65 and a prior `make`.
+"""
+
+import re
+import sys
+
+from py65.devices.mpu6502 import MPU
+
+BIN = "bin/sprcdemoh.bin"
+MAP = "build/sprcdemoh.map"
+SCREEN = 0xA000
+PATTERN = 0x15
+INK = 3
+BGINK = 7
+W = 2
+H = 2
+BITMAP = [0x3F] * (W * H)
+
+
+def load_symbols():
+    sym = {}
+    for line in open(MAP):
+        for m in re.finditer(r"(\w+)\s+([0-9A-Fa-f]{6})\s+RLA", line):
+            sym.setdefault(m.group(1), int(m.group(2), 16))
+    undo = None
+    for line in open(MAP):
+        m = re.match(r"^SPRHTAB\s+([0-9A-Fa-f]+)", line)
+        if m:
+            undo = int(m.group(1), 16)
+    if undo is None:
+        raise RuntimeError("SPRHTAB segment not found in %s" % MAP)
+    sym["undo"] = undo
+    return sym
+
+
+class Harness:
+    def __init__(self, sym):
+        self.sym = sym
+        self.m = MPU()
+        data = open(BIN, "rb").read()
+        self.m.memory[0x0500:0x0500 + len(data)] = list(data)
+
+    def call(self, name):
+        m = self.m
+        m.sp = 0xFD
+        m.memory[0x01FE] = 0x00
+        m.memory[0x01FF] = 0xFF
+        m.pc = self.sym[name]
+        for _ in range(2000000):
+            if m.pc in (0xFF00, 0xFF01):
+                return m.a
+            m.step()
+        raise RuntimeError("%s did not return (at %04X)" % (name, m.pc))
+
+    def init(self, pattern=PATTERN):
+        self.call("sprh_init")
+        for a in range(SCREEN, SCREEN + 200 * 40):
+            self.m.memory[a] = pattern
+
+    def new(self, x, y):
+        defn = [x, y, W, H, INK] + BITMAP
+        self.m.memory[0x0300:0x0300 + len(defn)] = defn
+        self.m.x = 0x00
+        self.m.y = 0x03
+        return self.call("sprh_new")
+
+    def draw(self):
+        self.call("sprh_begin")
+        self.call("sprh_end")
+
+    def move(self, dx, dy):
+        self.m.memory[self.sym["sprh_dx"]] = dx & 0xFF
+        self.m.memory[self.sym["sprh_dy"]] = dy & 0xFF
+        self.m.x = 0
+        return self.call("sprh_move_solid")
+
+    def screen(self, y, n, start=0):
+        return [self.m.memory[SCREEN + y * 40 + start + i] for i in range(n)]
+
+    def undo(self, y, n, sprite_y):
+        base = self.sym["undo"] + (y - sprite_y) * n
+        return [self.m.memory[base + i] for i in range(n)]
+
+
+def shift(phase, i):
+    hi = BITMAP[i] if i < W else 0
+    lo = BITMAP[i - 1] if i > 0 else 0
+    if phase == 0:
+        return hi & 0x3F
+    return ((hi << phase) & 0x3F) | (lo >> (6 - phase))
+
+
+def geometry(x):
+    phase = x % 6
+    col = x // 6
+    cnt = W + (1 if phase else 0)
+    width = cnt + 2
+    left = col - 1
+    return phase, cnt, width, left
+
+
+def expected_row(oldx, newx, y):
+    oldphase, oldcnt, oldw, oldleft = geometry(oldx)
+    newphase, newcnt, neww, newleft = geometry(newx)
+    lo = min(oldleft, newleft)
+    hi = max(oldleft + oldw, newleft + neww)
+    row = [PATTERN] * (hi - lo)
+    for i in range(neww):
+        c = newleft + i
+        if i == 0:
+            val = INK
+        elif i == neww - 1:
+            val = BGINK
+        else:
+            val = shift(newphase, i - 1) | 0x40
+        row[c - lo] = val
+    return row, lo, hi, neww
+
+
+def check(label, got, want):
+    if got != want:
+        raise AssertionError("%s: got %s, want %s" % (label, got, want))
+
+
+def main():
+    sym = load_symbols()
+    h = Harness(sym)
+
+    # Initial draw over a patterned background.
+    h.init()
+    h.new(10, 20)
+    h.draw()
+    row, lo, hi, width = expected_row(10, 10, 20)
+    check("initial screen", h.screen(20, hi - lo, lo), row)
+    check("initial undo", h.undo(20, width, 20), [PATTERN] * width)
+
+    # Horizontal move: phase 4 -> 5.
+    h.move(1, 0)
+    row, lo, hi, width = expected_row(10, 11, 20)
+    check("dx=1 screen", h.screen(20, hi - lo, lo), row)
+    check("dx=1 undo", h.undo(20, width, 20), [PATTERN] * width)
+
+    # Vertical move: row 20 restored, rows 21-22 drawn.
+    h.move(0, 1)
+    check("dy=1 row20", h.screen(20, 5), [PATTERN] * 5)
+    row, lo, hi, width = expected_row(11, 11, 21)
+    check("dy=1 row21", h.screen(21, hi - lo, lo), row)
+    check("dy=1 row22", h.screen(22, hi - lo, lo), row)
+    check("dy=1 undo21", h.undo(21, width, 21), [PATTERN] * width)
+    check("dy=1 undo22", h.undo(22, width, 21), [PATTERN] * width)
+
+    # Move back up-left: row 22 restored, rows 20-21 drawn.
+    h.move(0xFF, 0xFF)
+    check("back row22", h.screen(22, 5), [PATTERN] * 5)
+    row, lo, hi, width = expected_row(11, 10, 20)
+    check("back row20", h.screen(20, hi - lo, lo), row)
+    check("back row21", h.screen(21, hi - lo, lo), row)
+
+    # Every shift phase, one pixel at a time.
+    x = 10
+    for _ in range(8):
+        oldx = x
+        h.move(1, 0)
+        x += 1
+        row, lo, hi, width = expected_row(oldx, x, 20)
+        check("phase x=%d screen" % x, h.screen(20, hi - lo, lo), row)
+        check("phase x=%d undo" % x, h.undo(20, width, 20), [PATTERN] * width)
+
+    # Bounds: x=6 moving left is clamped and reports BLOCKX.
+    h.init()
+    h.new(6, 20)
+    h.draw()
+    before = h.screen(20, 5)
+    flags = h.move(0xFF, 0)
+    check("x bound flag", flags & 1, 1)
+    check("x bound screen", h.screen(20, 5), before)
+
+    # Bounds: y=0 moving up is clamped and reports BLOCKY.
+    h.init()
+    h.new(10, 0)
+    h.draw()
+    before = h.screen(0, 5)
+    flags = h.move(0, 0xFF)
+    check("y bound flag", flags & 2, 2)
+    check("y bound screen", h.screen(0, 5), before)
+
+    # Background blocking: a solid byte under the old left margin must stop
+    # the move, even though the old sprite itself is ignored.
+    h.init()
+    h.m.memory[SCREEN + 20 * 40 + 0] = 0x7F
+    h.new(10, 20)
+    h.draw()
+    before = h.screen(20, 5)
+    flags = h.move(1, 0)
+    check("block flag", flags & 1, 1)
+    check("block screen", h.screen(20, 5), before)
+
+    print("PASS hires composite move")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

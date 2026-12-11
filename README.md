@@ -32,8 +32,9 @@ page-aligned undo buffer) and 8 further zero-page bytes.
   (6–36 pixels) and 1–8 pixel rows high, with one-pixel horizontal
   positioning, per-sprite ink and bitmap background collision.
 - Solid HIRES movement: `sprh_move_solid` draws the new image over the
-  old one and restores only the uncovered old bytes, so the sprite is
-  never blank; the six pixel-shift phases are unrolled.
+  old one, restores only the uncovered old bytes and still blocks on
+  solid background, so the sprite is never blank; the six pixel-shift
+  phases are unrolled.
 - Sprite graphics are ordinary Oric character codes, so a sprite can be
   built from the ROM font or from custom 6x8 glyphs uploaded with
   `spr_glyph`.
@@ -306,8 +307,9 @@ to `$BFDF`.
 
 For solid animation, `sprh_move_solid` draws the new image over the old
 one and restores only the old bytes the new image does not cover, so the
-sprite is never blank.  It is bounds-only: unlike `sprh_move`, it does not
-test the background for blocking.  The HIRES C demo uses it.  The
+sprite is never blank.  It checks the destination background like
+`sprh_move`, using the saved old background for the old rectangle so the
+sprite does not block itself.  The HIRES C demo uses it.  The
 `sprh_begin`/`sprh_end` pair is still available when a whole frame should
 be erased and redrawn together.
 
@@ -440,6 +442,10 @@ Verified with **Oricutron** on:
 | Oric-1 | `sprdemo.tap`, `sprhires.tap`, `sprswitch.tap` autostart | Text and HIRES display, colours, movement, collisions and mode switching |
 | Telestrat/Stratos | the raw `.bin` files at `$0500` via Telemon | Text and HIRES display, colours, movement, collisions and mode switching |
 
+`make test` runs the committed py65 regression test for the composite
+HIRES move: patterned backgrounds, every shift phase, the screen bounds
+and background blocking.
+
 The import routines and demo were verified in py65 against the linked
 binaries: text records uploaded their glyphs under separate code runs, a
 HIRES record was accepted and an oversized one rejected, and the demo drew
@@ -518,8 +524,8 @@ sprite-editor/   BASIC pixel designer and binary format (separate project)
   the pixel horizontally and vertically, but its ink/background attribute
   margins still occupy whole six-pixel cells.
 - Each sprite is one colour per frame; the paper colour is not changed.
-- `sprh_move_solid` is bounds-only: it does not test the background for
-  blocking, unlike `sprh_move`.
+- `sprh_move_solid` checks only the destination, not the path, like
+  `sprh_move`; keep the deltas small.
 - HIRES attribute cells at `x-1` and `x+w` always occupy six visible
   pixels, so a sprite beside a wall blanks the wall cell in its margin.
   Its `sprh_bgink` must match the surrounding ink.
