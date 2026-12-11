@@ -219,8 +219,11 @@ out:  none
 
 Fills the whole text screen (`$BB80`–`$BFDF`, 1120 bytes) with spaces,
 clears all eight slot flags, sets `spr_dx` and `spr_dy` to 0, and sets
-`spr_bgink` to 7 (white).  It does not upload glyphs.  Call once at
-startup.  Clobbers `A`, `X`, `Y` and the library's zero-page scratch.
+`spr_bgink` to 7 (white).  It also clears bit 0 of `$026A`, the ROM's
+cursor-on flag, so the text cursor does not blink over the cleared screen;
+the ROM turns it back on at the next `Ready` prompt.  It does not upload
+glyphs.  Call once at startup.  Clobbers `A`, `X`, `Y` and the library's
+zero-page scratch.
 
 ### `spr_new`
 
@@ -565,9 +568,11 @@ The contracts match `spr_new`, `spr_delete`, `spr_begin`, `spr_end`,
 section, with these differences:
 
 - `sprh_init` also switches the ULA to 50 Hz HIRES, sets `sprh_bgink` to
-  7 and clears `sprh_dx`/`sprh_dy`.  To return to text, write `$1A`
-  (`SPRH_TEXTMODE`) to `$BFDF` and call `spr_init` or clear the text
-  screen yourself.
+  7, clears `sprh_dx`/`sprh_dy` and clears bit 0 of `$026A`, the ROM's
+  cursor-on flag.  The text cursor would otherwise keep blinking in the
+  last 24 rows of the bitmap, which overlap the text screen.  To return to
+  text, write `$1A` (`SPRH_TEXTMODE`) to `$BFDF` and call `spr_init` or
+  clear the text screen yourself.
 - `sprh_dx` and `sprh_dy` are pixel-column and pixel-row deltas, normally
   -1, 0 or +1.  Only the destination is tested.
 - `sprh_move`/`sprh_move_dir` treat a byte as solid when bits 5 and 6 are

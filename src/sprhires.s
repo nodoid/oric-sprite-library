@@ -51,6 +51,13 @@ sprh_jumps:
         lda     #SPRH_HIRESMODE
         sta     SPRH_MODE
 
+        ; The text cursor keeps blinking in the last rows of the HIRES
+        ; screen, which overlap the text screen.  Clear its flag so it
+        ; stops being drawn into the bitmap.
+        lda     $026A
+        and     #$FE
+        sta     $026A
+
         lda     #7
         sta     sprh_bgink
         lda     #0
@@ -233,6 +240,8 @@ sprh_jumps:
 ; Draws every live sprite in slot order.
 ; ---------------------------------------------------------------------------
 .proc sprh_end
+        lda     #0
+        sta     sprh_cache
         ldx     #0
 @loop:
         lda     sprh_flags,x
@@ -508,6 +517,11 @@ sprh_jumps:
         adc     sprh_neww
         sta     sprh_newright
 
+        ; No check has run yet, so the draw cannot reuse a row cache.
+        lda     #$FF
+        sta     sprh_nx
+        sta     sprh_ny
+
         ; Every byte of a contained move is one the sprite already covers,
         ; so only another sprite overlapping it could be hit.
         lda     sprh_newy
@@ -561,6 +575,19 @@ sprh_jumps:
 @checks_done:
         lda     #0
         sta     sprh_check_old
+
+        ; The check left the shifted bytes of the rows it tested; the draw
+        ; can use them when it lands on exactly those rows.
+        sta     sprh_cache
+        lda     sprh_newx
+        cmp     sprh_nx
+        bne     @nocache
+        lda     sprh_newy
+        cmp     sprh_ny
+        bne     @nocache
+        lda     #1
+        sta     sprh_cache
+@nocache:
         lda     sprh_newx
         cmp     sprh_oldx
         bne     @moved2
@@ -1432,6 +1459,9 @@ sprh_shift5:
         ldy     #0
         sta     (sprh_p),y
 
+        lda     sprh_cache
+        bne     @pxcached
+
         lda     #0
         sta     sprh_i
 @px:
@@ -1444,6 +1474,32 @@ sprh_shift5:
         lda     sprh_i
         cmp     sprh_cnt
         bne     @px
+        jmp     @pxdone
+
+        ; The destination check already shifted this row.
+@pxcached:
+        lda     sprh_r
+        asl     a
+        asl     a
+        asl     a
+        clc
+        adc     #<sprh_rowmask
+        sta     sprh_p
+        lda     #>sprh_rowmask
+        adc     #0
+        sta     sprh_p+1
+
+        lda     #0
+        sta     sprh_i
+@pxc:
+        ldy     sprh_i
+        lda     (sprh_p),y
+        sta     (sprh_dst),y
+        inc     sprh_i
+        lda     sprh_i
+        cmp     sprh_cnt
+        bne     @pxc
+@pxdone:
 
         lda     sprh_bgink
         ldy     sprh_cnt
@@ -1471,6 +1527,8 @@ sprh_shift5:
         beq     @done
         jmp     @row
 @done:
+        lda     #0
+        sta     sprh_cache
         lda     sprh_flags,x
         ora     #SPRH_VIS
         sta     sprh_flags,x
@@ -1576,7 +1634,19 @@ sprh_shift5:
         adc     sprh_r
         sta     sprh_ck_row
 
-        ; Shift this row's bitmap bytes once for the whole row.
+        ; Shift this row's bitmap bytes once for the whole row and keep
+        ; them, so the draw can reuse them when it covers the same rows.
+        lda     sprh_r
+        asl     a
+        asl     a
+        asl     a
+        clc
+        adc     #<sprh_rowmask
+        sta     sprh_undo
+        lda     #>sprh_rowmask
+        adc     #0
+        sta     sprh_undo+1
+
         lda     #0
         sta     sprh_i
 @newmask:
@@ -1584,7 +1654,7 @@ sprh_shift5:
         jsr     sprh_shift_byte
         ora     #$40
         ldy     sprh_i
-        sta     sprh_newmask,y
+        sta     (sprh_undo),y
         inc     sprh_i
         lda     sprh_i
         cmp     sprh_cnt
@@ -1661,7 +1731,7 @@ sprh_shift5:
         and     #$60
         beq     @clear
         and     #$3F
-        and     sprh_newmask,y
+        and     (sprh_undo),y
         bne     @fail
 @clear:
         inc     sprh_i
@@ -1783,7 +1853,8 @@ sprh_ck_col:    .byte 0
 sprh_ck_row:    .byte 0
 sprh_ck_val:    .byte 0
 sprh_oldmask:   .res 9
-sprh_newmask:   .res 9
+sprh_rowmask:   .res 64
+sprh_cache:     .byte 0
 sprh_ckmask:    .res 9
 sprh_ffmask:    .res 9, $FF
 sprh_oldundo:   .res 72

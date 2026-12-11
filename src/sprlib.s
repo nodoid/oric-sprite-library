@@ -53,6 +53,11 @@ spr_jumps:
         sta     spr_dx
         sta     spr_dy
 
+        ; The text cursor would blink over the cleared screen; turn it off.
+        lda     $026A
+        and     #$FE
+        sta     $026A
+
         ; Fill $BB80..$BFDF (1120 bytes) with spaces.
         lda     #$80
         sta     spr_p

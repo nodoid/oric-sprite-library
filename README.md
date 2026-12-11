@@ -314,12 +314,13 @@ bytes the sprite already covers skips the check altogether.  The HIRES C
 demo uses it.  The `sprh_begin`/`sprh_end` pair is still available when a
 whole frame should be erased and redrawn together.
 
-On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,600 cycles
+On a 1 MHz Oric, drawing two 36x8 sprites takes about 20,700 cycles
 (~20 ms) and erasing them about 6,500 cycles; the six-phase pixel shift is
-unrolled.  A composite move of one sprite costs about 17,300 cycles when
-it stays in the bytes the sprite already covers and about 32,400 when it
-crosses into new ones.  That is not cheaper than erasing and redrawing the
-whole frame, but it never leaves the sprite blank.
+unrolled.  A composite move of one sprite costs about 17,400 cycles when
+it stays in the bytes the sprite already covers and about 26,600 when it
+crosses into new ones, because the check leaves each row's shifted bytes
+behind for the draw to reuse.  That is not cheaper than erasing and
+redrawing the whole frame, but it never leaves the sprite blank.
 
 ### Calling from BASIC
 

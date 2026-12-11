@@ -104,12 +104,12 @@ def geometry(x):
     return phase, cnt, width, left
 
 
-def expected_row(oldx, newx, y):
+def expected_row(oldx, newx, y, bg=PATTERN):
     oldphase, oldcnt, oldw, oldleft = geometry(oldx)
     newphase, newcnt, neww, newleft = geometry(newx)
     lo = min(oldleft, newleft)
     hi = max(oldleft + oldw, newleft + neww)
-    row = [PATTERN] * (hi - lo)
+    row = [bg] * (hi - lo)
     for i in range(neww):
         c = newleft + i
         if i == 0:
@@ -135,12 +135,12 @@ def shift_at(phase, r, i):
     return ((hi << phase) & 0x3F) | (lo >> (6 - phase))
 
 
-def expected_row_at(oldx, newx, r):
+def expected_row_at(oldx, newx, r, bg=PATTERN):
     oldphase, oldcnt, oldw, oldleft = geometry(oldx)
     newphase, newcnt, neww, newleft = geometry(newx)
     lo = min(oldleft, newleft)
     hi = max(oldleft + oldw, newleft + neww)
-    row = [PATTERN] * (hi - lo)
+    row = [bg] * (hi - lo)
     for i in range(neww):
         c = newleft + i
         if i == 0:
@@ -160,7 +160,7 @@ def nonuniform_bitmap(sym):
     BITMAP = [0x3F, 0x15, 0x2A, 0x0C]
     try:
         h = Harness(sym)
-        h.init()
+        h.init(0x00)
         h.new(10, 20)
         h.draw()
         x = 10
@@ -169,9 +169,19 @@ def nonuniform_bitmap(sym):
             h.move(1, 0)
             x += 1
             for r in range(H):
-                row, lo, hi = expected_row_at(oldx, x, r)
+                row, lo, hi = expected_row_at(oldx, x, r, 0x00)
                 check("nonuniform x=%d row=%d" % (x, r),
                       h.screen(20 + r, hi - lo, lo), row)
+
+        # A move that crosses into new bytes runs the check, and the draw
+        # reuses the rows it shifted.
+        oldx = x
+        h.move(6, 0)
+        x += 6
+        for r in range(H):
+            row, lo, hi = expected_row_at(oldx, x, r, 0x00)
+            check("nonuniform cross x=%d row=%d" % (x, r),
+                  h.screen(20 + r, hi - lo, lo), row)
     finally:
         BITMAP = saved
 
@@ -252,6 +262,26 @@ def main():
         row, lo, hi, width = expected_row(oldx, x, 20)
         check("phase x=%d screen" % x, h.screen(20, hi - lo, lo), row)
         check("phase x=%d undo" % x, h.undo(20, width, 20), [PATTERN] * width)
+
+    # A move that crosses into new bytes runs the check; the draw reuses
+    # the rows the check shifted.
+    h.init(0x00)
+    h.new(10, 20)
+    h.draw()
+    h.move(6, 0)
+    row, lo, hi, width = expected_row(10, 16, 20, 0x00)
+    check("cross screen", h.screen(20, hi - lo, lo), row)
+    check("cross undo", h.undo(20, width, 20), [0x00] * width)
+
+    # A diagonal crossing move runs both checks.
+    h.init(0x00)
+    h.new(10, 20)
+    h.draw()
+    h.move(6, 1)
+    row, lo, hi, width = expected_row(10, 16, 21, 0x00)
+    check("diag screen", h.screen(21, hi - lo, lo), row)
+    check("diag row20", h.screen(20, 5), [0x00] * 5)
+    check("diag undo", h.undo(21, width, 21), [0x00] * width)
 
     # Bounds: x=6 moving left is clamped and reports BLOCKX.
     h.init()
