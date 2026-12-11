@@ -9,11 +9,11 @@
 .include "sprhires.inc"
 
 .import sprh_init, sprh_new, sprh_load, sprh_delete, sprh_begin, sprh_end
-.import sprh_move, sprh_move_dir, sprh_setpos, sprh_colour, sprh_touch
+.import sprh_move, sprh_move_solid, sprh_move_dir, sprh_setpos, sprh_colour, sprh_touch
 .import sprh_dx, sprh_dy
 
 .export _sprhb_init, _sprhb_new, _sprhb_load, _sprhb_delete
-.export _sprhb_begin, _sprhb_end, _sprhb_move, _sprhb_move_dir
+.export _sprhb_begin, _sprhb_end, _sprhb_move, _sprhb_move_solid, _sprhb_move_dir
 .export _sprhb_setpos, _sprhb_colour, _sprhb_touch
 .export _sprhb_slot, _sprhb_slot2, _sprhb_x, _sprhb_y, _sprhb_ink
 .export _sprhb_dir, _sprhb_dx, _sprhb_dy, _sprhb_status, _sprhb_ptr
@@ -68,6 +68,16 @@ _sprhb_move:
         lda     _sprhb_dy
         sta     sprh_dy
         jsr     sprh_move
+        sta     _sprhb_status
+        rts
+
+_sprhb_move_solid:
+        ldx     _sprhb_slot
+        lda     _sprhb_dx
+        sta     sprh_dx
+        lda     _sprhb_dy
+        sta     sprh_dy
+        jsr     sprh_move_solid
         sta     _sprhb_status
         rts
 

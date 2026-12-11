@@ -54,6 +54,8 @@ void SPRH_FASTCALL sprh_begin(void);
 void SPRH_FASTCALL sprh_end(void);
 unsigned char SPRH_FASTCALL sprh_move(unsigned char slot,
                                       signed char dx, signed char dy);
+unsigned char SPRH_FASTCALL sprh_move_solid(unsigned char slot,
+                                            signed char dx, signed char dy);
 unsigned char SPRH_FASTCALL sprh_move_dir(unsigned char slot,
                                           unsigned char dir);
 unsigned char SPRH_FASTCALL sprh_setpos(unsigned char slot,

@@ -18,7 +18,7 @@
 .include "sprhires.inc"
 
 .export sprh_init, sprh_new, sprh_load, sprh_delete, sprh_begin, sprh_end
-.export sprh_move, sprh_move_dir, sprh_setpos, sprh_colour, sprh_touch
+.export sprh_move, sprh_move_solid, sprh_move_dir, sprh_setpos, sprh_colour, sprh_touch
 .export sprh_jumps, sprh_bgink, sprh_dx, sprh_dy
 
 .segment "CODE"
@@ -304,6 +304,33 @@ sprh_jumps:
 .endproc
 
 ; ---------------------------------------------------------------------------
+; sprh_move_solid
+;   in:  X = slot, sprh_dx/sprh_dy = signed deltas
+;   out: A = collision flags
+; Erases the old image, moves and redraws in one call.  A sprite is then
+; absent only for its own erase/draw instead of for the whole frame.
+; ---------------------------------------------------------------------------
+.proc sprh_move_solid
+        stx     sprh_slot
+        lda     sprh_flags,x
+        and     #SPRH_VIS
+        beq     @move
+        jsr     sprh_erase_one
+@move:
+        ldx     sprh_slot
+        jsr     sprh_move
+        sta     sprh_flags_tmp
+        ldx     sprh_slot
+        lda     sprh_flags,x
+        and     #SPRH_LIVE
+        beq     @done
+        jsr     sprh_draw_one
+@done:
+        lda     sprh_flags_tmp
+        rts
+.endproc
+
+; ---------------------------------------------------------------------------
 ; sprh_move_dir
 ;   in:  X = slot, A = direction 0..7 (0 = up, clockwise)
 ;   out: A = collision flags
@@ -555,6 +582,8 @@ sprh_jumps:
 
 ; A = bitmap byte index -> A = byte shifted right by sprh_phase pixels.
 ; Uses sprh_src, sprh_w, sprh_phase.  X and Y are clobbered.
+; The phase is constant for a sprite, so each phase has its own unrolled
+; shift instead of a counter loop; this is the hot path of the draw.
 .proc sprh_shift_byte
         sta     sprh_tmp
         lda     #0
@@ -573,33 +602,97 @@ sprh_jumps:
         sta     sprh_lo          ; previous source byte
 @phase:
         lda     sprh_phase
-        bne     @shift
-        lda     sprh_hi
-        jmp     @mask
+        beq     sprh_shift0
+        cmp     #1
+        beq     sprh_shift1
+        cmp     #2
+        beq     sprh_shift2
+        cmp     #3
+        beq     sprh_shift3
+        cmp     #4
+        beq     sprh_shift4
+        jmp     sprh_shift5
 
-@shift:
-        sta     sprh_shcnt
+sprh_shift0:
         lda     sprh_hi
-@left:
-        asl     a
-        dec     sprh_shcnt
-        bne     @left
-        and     #$3F
-        sta     sprh_acc
-
-        lda     #6
-        sec
-        sbc     sprh_phase
-        sta     sprh_shcnt
-        lda     sprh_lo
-@right:
-        lsr     a
-        dec     sprh_shcnt
-        bne     @right
-        ora     sprh_acc
-@mask:
         and     #$3F
         rts
+
+sprh_shift1:
+        lda     sprh_hi
+        asl     a
+        and     #$3F
+        sta     sprh_acc
+        lda     sprh_lo
+        lsr     a
+        lsr     a
+        lsr     a
+        lsr     a
+        lsr     a
+        ora     sprh_acc
+        and     #$3F
+        rts
+
+sprh_shift2:
+        lda     sprh_hi
+        asl     a
+        asl     a
+        and     #$3F
+        sta     sprh_acc
+        lda     sprh_lo
+        lsr     a
+        lsr     a
+        lsr     a
+        lsr     a
+        ora     sprh_acc
+        and     #$3F
+        rts
+
+sprh_shift3:
+        lda     sprh_hi
+        asl     a
+        asl     a
+        asl     a
+        and     #$3F
+        sta     sprh_acc
+        lda     sprh_lo
+        lsr     a
+        lsr     a
+        lsr     a
+        ora     sprh_acc
+        and     #$3F
+        rts
+
+sprh_shift4:
+        lda     sprh_hi
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        and     #$3F
+        sta     sprh_acc
+        lda     sprh_lo
+        lsr     a
+        lsr     a
+        ora     sprh_acc
+        and     #$3F
+        rts
+
+sprh_shift5:
+        lda     sprh_hi
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        and     #$3F
+        sta     sprh_acc
+        lda     sprh_lo
+        lsr     a
+        ora     sprh_acc
+        and     #$3F
+        rts
+
 .endproc
 
 ; Erase slot X using its saved bytes.
@@ -927,6 +1020,7 @@ sprh_j:         .byte 0
 sprh_r:         .byte 0
 sprh_cnt:       .byte 0
 sprh_flags_tmp: .byte 0
+sprh_slot:      .byte 0
 sprh_nx:        .byte 0
 sprh_ny:        .byte 0
 sprh_tmp:       .byte 0

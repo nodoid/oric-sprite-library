@@ -55,15 +55,16 @@ void main(void)
             ;
     }
 
+    sprh_begin();
+    sprh_end();
+
     for (;;) {
-        sprh_begin();
-        hit = sprh_move(ship_slot, dx, dy);
+        hit = sprh_move_solid(ship_slot, dx, dy);
         if (hit & SPRH_BLOCKX)
             dx = -dx;
         if (hit & SPRH_BLOCKY)
             dy = -dy;
-        sprh_move(rock_slot, -dx, dy);
-        sprh_end();
+        sprh_move_solid(rock_slot, -dx, dy);
         frame_delay();
     }
 }

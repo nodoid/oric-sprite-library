@@ -264,8 +264,8 @@ SEGMENTS {
 ```
 
 The HIRES API mirrors the text one with `sprh_` names (`sprh_init`,
-`sprh_new`, `sprh_begin`, `sprh_end`, `sprh_move`, `sprh_move_dir`,
-`sprh_colour`, `sprh_touch`).  `x` is a pixel column in `6..234-6*w`, so
+`sprh_new`, `sprh_begin`, `sprh_end`, `sprh_move`, `sprh_move_solid`,
+`sprh_move_dir`, `sprh_colour`, `sprh_touch`).  `x` is a pixel column in `6..234-6*w`, so
 sprites move in one-pixel steps; `y` is a pixel row (0..199-h).  Each
 bitmap byte holds six pixels in bits 0–5, with bit 0 leftmost.  The
 drawing code shifts the bitmap by `x MOD 6`, so a byte's pixels can span
@@ -302,6 +302,10 @@ ship_def:
 `sprh_init` switches the ULA to 50 Hz HIRES and fills the screen with
 blank pixel bytes.  To return to text later, write `SPRH_TEXTMODE` (`$1A`)
 to `$BFDF`.
+
+For solid animation, `sprh_move_solid` erases the old image, moves and
+redraws in one call, so a sprite is absent only for its own erase/draw
+instead of for the whole frame.  The HIRES C demo uses it.
 
 ### Calling from BASIC
 
@@ -363,6 +367,20 @@ module: load `bin/sprbasic.tap` first, then the C program.  See
 See **[docs/API.md](docs/API.md)** for every routine's entry and exit
 registers, the sprite definition format, colour/attribute rules, collision
 semantics and limitations.
+
+## Screenshots
+
+Text-mode C demo (`bin/sprcdemo.tap`):
+
+![Text-mode C demo](shots/sprcdemo.png)
+
+HIRES C demo (`bin/sprcdemoh.tap`):
+
+![HIRES C demo](shots/sprcdemoh.png)
+
+BASIC binding (`bin/sprbasic.tap` driven from BASIC):
+
+![BASIC binding](shots/sprbasic.png)
 
 ## Memory use
 

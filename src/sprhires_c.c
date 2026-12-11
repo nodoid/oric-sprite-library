@@ -11,6 +11,7 @@ extern void sprhb_delete(void);
 extern void sprhb_begin(void);
 extern void sprhb_end(void);
 extern unsigned char sprhb_move(void);
+extern unsigned char sprhb_move_solid(void);
 extern unsigned char sprhb_move_dir(void);
 extern unsigned char sprhb_setpos(void);
 extern unsigned char sprhb_colour(void);
@@ -62,6 +63,16 @@ unsigned char SPRH_FASTCALL sprh_move(unsigned char slot,
     sprhb_dx = (unsigned char)dx;
     sprhb_dy = (unsigned char)dy;
     sprhb_move();
+    return sprhb_status;
+}
+
+unsigned char SPRH_FASTCALL sprh_move_solid(unsigned char slot,
+                                            signed char dx, signed char dy)
+{
+    sprhb_slot = slot;
+    sprhb_dx = (unsigned char)dx;
+    sprhb_dy = (unsigned char)dy;
+    sprhb_move_solid();
     return sprhb_status;
 }
 

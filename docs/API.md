@@ -553,6 +553,7 @@ Overlapping sprites are resolved by slot order.
 | `sprh_begin` | 9 | — | Erase all visible sprites |
 | `sprh_end` | 12 | — | Draw all live sprites |
 | `sprh_move` | 15 | `X` = slot, `sprh_dx`/`sprh_dy` | `A` = collision flags |
+| `sprh_move_solid` | — | `X` = slot, `sprh_dx`/`sprh_dy` | `A` = collision flags |
 | `sprh_move_dir` | 18 | `X` = slot, `A` = direction 0–7 | `A` = collision flags |
 | `sprh_colour` | 21 | `X` = slot, `A` = ink 0–7 | Ink changed |
 | `sprh_touch` | 24 | `X`/`Y` = slots | `A` = 1 overlap, 0 no |
@@ -827,6 +828,7 @@ sprhires.o  sprhb.o       sprhires_c.o    HIRES, optional
 | `spr_begin` | `sprh_begin` | — | — |
 | `spr_end` | `sprh_end` | — | — |
 | `spr_move` | `sprh_move` | `slot, dx, dy` | collision flags |
+| — | `sprh_move_solid` | `slot, dx, dy` | collision flags |
 | `spr_move_dir` | `sprh_move_dir` | `slot, dir` | collision flags |
 | `spr_setpos` | `sprh_setpos` | `slot, x, y` | 1 valid, 0 invalid |
 | `spr_colour` | `sprh_colour` | `slot, ink` | masked ink |
@@ -837,6 +839,11 @@ All are `SPR_FASTCALL`.  `spr_glyph` copies the eight glyph bytes into the
 bridge buffer before uploading, so the source need not stay resident; the
 sprite definitions and designer blocks passed to `spr_new`/`spr_load` are
 still referenced and must stay resident.
+
+`sprh_move_solid` is the HIRES-only alternative to the begin/move/end
+cycle: it erases the old image, moves and redraws in one call, so a sprite
+is absent only for its own erase/draw instead of for the whole frame.  The
+HIRES demo uses it.
 
 ```c
 #include "sprlib.h"
